@@ -63,6 +63,13 @@ public sealed class CameraModelOptions
 
     public double[] AcrossAxis { get; set; } = [];
 
+    /// <summary>
+    /// The real road edges for the calibrator's overlay (ADR-0070), where they are not straight: one line per edge,
+    /// each a list of positions on the road in meters, along and across in turn, ordered along the road. The far
+    /// edge first. Empty: straight edges through the kerb marks. Not used for counting or speeds.
+    /// </summary>
+    public double[][] RoadEdges { get; set; } = [];
+
     /// <summary>Rows of the reference image the processed frames hold (set for recordings of a band).</summary>
     public double CropTop { get; set; }
 
@@ -86,6 +93,43 @@ public sealed class CameraModelOptions
                 CropHeight = CropHeight,
             };
         }
+    }
+
+    /// <summary>The road edges as points (meters along and across); edges with fewer than two points are left out.</summary>
+    public IReadOnlyList<IReadOnlyList<(double Along, double Across)>> RoadEdgePoints()
+    {
+        var edges = new List<IReadOnlyList<(double Along, double Across)>>();
+        foreach (double[] edge in RoadEdges)
+        {
+            if (edge.Length % 2 != 0)
+            {
+                throw new InvalidOperationException(
+                    $"Site:Camera:RoadEdges holds along and across in turn; an edge has {edge.Length} values.");
+            }
+
+            if (edge.Length >= 4)
+            {
+                edges.Add([.. Enumerable.Range(0, edge.Length / 2).Select(i => (edge[2 * i], edge[(2 * i) + 1]))]);
+            }
+        }
+
+        return edges;
+    }
+
+    /// <summary>Where an edge is across the road at a position along it; null outside the edge.</summary>
+    public static double? AcrossAt(IReadOnlyList<(double Along, double Across)> edge, double along)
+    {
+        for (int i = 1; i < edge.Count; i++)
+        {
+            (double a0, double c0) = edge[i - 1];
+            (double a1, double c1) = edge[i];
+            if (along >= Math.Min(a0, a1) && along <= Math.Max(a0, a1) && Math.Abs(a1 - a0) > 1e-9)
+            {
+                return c0 + ((c1 - c0) * (along - a0) / (a1 - a0));
+            }
+        }
+
+        return null;
     }
 
     public CameraModelOptions ForCrop(float top, float bottom)
@@ -256,6 +300,19 @@ public sealed class SiteOptions
     /// </summary>
     public float DuplicateSeconds { get; set; } = 0.9f;
 
+    /// <summary>
+    /// A two-wheeler track that lay inside the box of one motor-vehicle track on the same ground line in at least
+    /// this share of its frames is a part of that vehicle and is not counted (ADR-0072). 0 switches this off.
+    /// </summary>
+    public float PartOfVehicleShare { get; set; } = 0.5f;
+
+    /// <summary>
+    /// A track that ends with the front edge of its box at most this far before the line, as a fraction of the image
+    /// width, while driving towards it at speed is counted: the vehicle was no longer detected at the line
+    /// (ADR-0074). 0 switches this off.
+    /// </summary>
+    public float EarlyEndFraction { get; set; } = 0.04f;
+
     /// <summary>Decides the class with votes weighted by box width (cut-off boxes at the edge count less, ADR-0052).</summary>
     public bool WeighVotesByWidth { get; set; } = true;
 
@@ -410,6 +467,8 @@ public sealed class SiteOptions
         WeighVotesByWidth: WeighVotesByWidth,
         LateStartPixels: LateStartFraction * frame.Width,
         DuplicateAnyPositionSeconds: DuplicateSeconds,
+        PartOfVehicleShare: PartOfVehicleShare,
+        EarlyEndPixels: EarlyEndFraction * frame.Width,
         Speed: FarKerbMetersPerImageWidth is float far && NearKerbMetersPerImageWidth is float near
             && FarKerb is float farKerb && NearKerb is float nearKerb
             ? new SpeedSettings(

@@ -89,6 +89,7 @@ dotnet run --project src/TrafficCounter.Calibrator  --       --rtsp rtsp://<ip>:
 - `probe` measures resolution, real frame rate, gaps and reconnects over 15 s; there are no controls to test, they are set in the camera's web interface.
 - `live` shows the stream with frame rate, brightness, sharpness and horizontal guides for mounting the camera level.
 - The calibration tool takes a frame from the stream; with `--drift-only true` it only renews the drift reference.
+- **Camera model:** if the site file has one (`Site:Camera`, ADR-0056), the tool shows its road in orange; it lies on the kerbs if model and camera fit together. The edges are drawn straight; where the road bends, `Site:Camera:RoadEdges` gives the real ones (one list per edge, meters along and across the road in turn, the far edge first; display only). After the camera was touched or the drift check reports a shift: by day, `--camera-check true` tells how far the camera has turned and what that does to the speeds, without changing anything; saving or `--drift-only true` then turn the model with the camera and renew the reference ([ADR-0070](adr/0070-camera-model-follows-the-camera.md)). A copy of the site file is kept next to it. If the tool refuses (too few features found again, camera in another place), the model needs a new fit.
 
 **Setting up a Hikvision-based camera** (e.g. Annke NC400), in its web interface:
 

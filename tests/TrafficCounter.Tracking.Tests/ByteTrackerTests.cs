@@ -238,6 +238,106 @@ public class ByteTrackerTests
     }
 
     [Fact]
+    public void Lost_track_does_not_jump_onto_a_wide_box_reaching_behind_it()
+    {
+        // A car driving left is lost in glare; a weak false detection of the same height but spanning the road
+        // appears around its path. It reaches far behind the car, which no vehicle does (ADR-0071).
+        var run = new Run();
+        for (int i = 0; i < 25; i++)
+        {
+            run.Step(i, Car(1500 - (20 * i), 640));
+        }
+
+        int carId = run.AllActiveIds.Single();
+        for (int i = 25; i < 28; i++)
+        {
+            run.Step(i);
+        }
+
+        for (int i = 28; i < 40; i++)
+        {
+            run.Step(i, new Detection(new BoundingBox(500, 550, 700, 90), VehicleClass.Bus, 0.15f));
+        }
+
+        Assert.DoesNotContain(run.Results.Skip(28).SelectMany(r => r.Active), a => a.TrackId == carId);
+        Assert.True(run.Tracker.StitchBackwardCount > 0);
+    }
+
+    [Fact]
+    public void Vehicle_reappearing_longer_towards_the_front_is_still_stitched()
+    {
+        // Only the rear of a van was visible before the occlusion; afterwards the whole vehicle is: the box grew
+        // forwards, its rear edge is where it would be.
+        var run = new Run();
+        for (int i = 0; i < 25; i++)
+        {
+            run.Step(i, Car(1500 - (20 * i), 640));
+        }
+
+        for (int i = 25; i < 35; i++)
+        {
+            run.Step(i);
+        }
+
+        for (int i = 35; i < 45; i++)
+        {
+            // Weakly detected at first, so only stitching can continue the lost track.
+            run.Step(i, Car(1500 - (20 * i) - 80, 640, confidence: i == 35 ? 0.3f : 0.9f, width: 320));
+        }
+
+        Assert.Single(run.AllActiveIds);
+        Assert.Equal(1, run.Tracker.StitchCount);
+    }
+
+    [Theory]
+    [InlineData(2.0, 1)]
+    [InlineData(0.0, 2)]
+    public void Vehicle_lost_in_the_middle_of_the_image_is_kept_while_it_must_still_be_in_view(double inViewSeconds, int expectedIds)
+    {
+        // Lost for 1.4 s in glare around the middle of the image, found again further along (ADR-0073). With the
+        // plain timeout of 1 s the track is gone by then.
+        var tracker = new ByteTracker(new TrackerSettings { LostTimeoutInView = TimeSpan.FromSeconds(inViewSeconds) });
+        tracker.SetHorizontalExtent(0, 1920);
+        HashSet<int> ids = [];
+        for (int i = 0; i < 100; i++)
+        {
+            Detection[] detections = i is >= 25 and < 60 ? [] : [Car(1700 - (15 * i), 640)];
+            ids.UnionWith(tracker.Update(detections, Frame(i)).Active.Select(a => a.TrackId));
+        }
+
+        Assert.Equal(expectedIds, ids.Count);
+    }
+
+    [Fact]
+    public void Lost_track_is_not_stitched_to_a_vehicle_following_behind_it()
+    {
+        // A tractor is lost in glare; 1.6 s later a car appears 300 px behind where the tractor was last seen. The
+        // tractor does not drive backwards (ADR-0071).
+        var tracker = new ByteTracker();
+        tracker.SetHorizontalExtent(0, 1920);
+        int? tractorId = null;
+        List<int> later = [];
+        for (int i = 0; i < 100; i++)
+        {
+            Detection[] detections = i < 25 ? [Car(1700 - (15 * i), 640, width: 400, height: 200)]
+                : i >= 65 ? [Car(1640 - (15 * (i - 65)), 640, confidence: i == 65 ? 0.3f : 0.9f)]
+                : [];
+            TrackingResult result = tracker.Update(detections, Frame(i));
+            if (i == 24)
+            {
+                tractorId = result.Active.Single().TrackId;
+            }
+            else if (i >= 65)
+            {
+                later.AddRange(result.Active.Select(a => a.TrackId));
+            }
+        }
+
+        Assert.NotEmpty(later);
+        Assert.DoesNotContain(tractorId!.Value, later);
+    }
+
+    [Fact]
     public void Vehicle_that_left_the_image_is_not_stitched_to_one_entering_there()
     {
         // A car on the far left (image starts at 0) marks the image extent; a car drives out at the right edge

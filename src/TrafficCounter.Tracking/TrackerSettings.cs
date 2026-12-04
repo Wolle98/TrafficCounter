@@ -65,8 +65,23 @@ public sealed record TrackerSettings
     /// <summary>Stitching: allowed ratio between detection and track box height (partial occlusion changes it).</summary>
     public double StitchMaxSizeRatio { get; init; } = 2.5;
 
+    /// <summary>
+    /// Stitching: a detection whose rear edge (against the track's direction of travel) lies further behind the rear
+    /// edge of the track's last box than this many typical box widths is not that vehicle: a vehicle does not grow
+    /// backwards. Keeps a lost track from jumping onto a much wider false detection around it (ADR-0071). Zero: off.
+    /// </summary>
+    public double StitchMaxBackward { get; init; } = 0.25;
+
     /// <summary>How long a fast track may stay lost before it is removed.</summary>
     public TimeSpan LostTimeoutMoving { get; init; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// How long a fast track may stay lost while it must still be in the image: carried on at its average velocity
+    /// from where it was last seen, it has not reached the left or right edge yet (ADR-0073). A vehicle the detector
+    /// loses in glare in the middle of the image is then found again beyond it. Not below
+    /// <see cref="LostTimeoutMoving"/>, which applies once the vehicle may have left.
+    /// </summary>
+    public TimeSpan LostTimeoutInView { get; init; } = TimeSpan.FromSeconds(2);
 
     /// <summary>How long a slow or stationary track may stay lost (e.g. a waiting car hidden by oncoming traffic).</summary>
     public TimeSpan LostTimeoutStationary { get; init; } = TimeSpan.FromSeconds(4);

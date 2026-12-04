@@ -22,6 +22,12 @@ public enum UncountedReason
 
     /// <summary>It ended just behind the line, closer than <see cref="CountingSettings.MinEndBeyondPixels"/>.</summary>
     EndedAtLine,
+
+    /// <summary>It was a part of a motor vehicle with a track of its own (<see cref="CountingSettings.PartOfVehicleShare"/>).</summary>
+    PartOfVehicle,
+
+    /// <summary>It stood, and ended standing about where it first stood: its point only wandered across the line (ADR-0075).</summary>
+    StoodStill,
 }
 
 /// <summary>

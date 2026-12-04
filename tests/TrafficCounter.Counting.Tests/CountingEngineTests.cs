@@ -497,6 +497,29 @@ public class CountingEngineTests
     }
 
     [Fact]
+    public void A_two_wheeler_track_inside_a_motor_vehicle_is_a_part_of_it()
+    {
+        // A tractor (400 x 200 px) with a sprayer boom at its front that the detector takes for a bicycle: the small
+        // box lies inside the tractor's box on the same ground line (ADR-0072).
+        CountingSettings settings = new(Line, HysteresisPixels: 8, EmitDistancePixels: 10_000, EmitDelaySeconds: 0, PartOfVehicleShare: 0.5f);
+        static TrackedObject Tractor(float x) => new(1, new BoundingBox(x - 200, 100, 400, 200), VehicleClass.Agricultural, 0.8f);
+        static TrackedObject Inside(float x, float bottom) => new(2, new BoundingBox(x - 200, bottom - 120, 180, 120), VehicleClass.Bicycle, 0.5f);
+
+        List<VehiclePassageEvent> boom = DriveAll(new CountingEngine(settings), 40, i => [Tractor(1100 - (30 * i)), Inside(1100 - (30 * i), 298)]);
+        // A cyclist overtaken by the tractor rides on another ground line and is inside its box only for a while.
+        List<VehiclePassageEvent> cyclistBeside = DriveAll(new CountingEngine(settings), 40, i => [Tractor(1100 - (30 * i)), Inside(1100 - (30 * i), 345)]);
+        List<VehiclePassageEvent> switchedOff = DriveAll(new CountingEngine(settings with { PartOfVehicleShare = 0 }), 40,
+            i => [Tractor(1100 - (30 * i)), Inside(1100 - (30 * i), 298)]);
+        // The boom alone, its tractor never tracked: the vehicle must not be lost.
+        List<VehiclePassageEvent> alone = DriveAll(new CountingEngine(settings), 40, i => [Inside(1100 - (30 * i), 298)]);
+
+        Assert.Equal(VehicleClass.Agricultural, Assert.Single(boom).Class);
+        Assert.Equal(2, cyclistBeside.Count);
+        Assert.Equal(2, switchedOff.Count);
+        Assert.Single(alone);
+    }
+
+    [Fact]
     public void A_detected_trailer_is_counted_with_its_towing_vehicle_and_never_on_its_own()
     {
         // Car moving left, a box of class Trailer 20 px behind it; then a trailer alone (ADR-0047).

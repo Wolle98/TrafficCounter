@@ -100,7 +100,7 @@ For unattended operation on another machine, `tools/deploy` builds self-containe
 | `TrafficCounter.App` | Analysis app (Blazor Server) |
 | `TrafficCounter.Core`, `.Vision`, `.Detection.Onnx`, `.Tracking`, `.Counting`, `.Pipeline`, `.Data` | Building blocks of the pipeline and the data model |
 | `TrafficCounter.CameraProbe` | Check camera settings, live view, record reference videos, convert them to H.264 |
-| `TrafficCounter.Calibrator` | Set counting line, band, kerbs and zones; renew the reference of the camera position check |
+| `TrafficCounter.Calibrator` | Set counting line, band, kerbs and zones; renew the reference of the camera position check; let the camera model follow a turned camera |
 | `TrafficCounter.Annotator` | Count reference videos by hand (ground truth) and mark speed test drives in a window (Avalonia, ADR-0043), import hand counts into the database |
 | `TrafficCounter.Regression` | Accuracy against hand counts, live comparison with the service's stored counts, speed scale from car lengths, speed test drives |
 | `TrafficCounter.Sync` | Set up PostgreSQL, synchronise the databases, import weather, rescale stored speeds |

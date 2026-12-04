@@ -29,7 +29,15 @@ if (args.Length == 0 || args[0] is "-h" or "--help" || (!options.ContainsKey("im
           TrafficCounter.Calibrator --image <photo.jpg> --render <check.jpg>   (draw the saved configuration, no window)
           TrafficCounter.Calibrator --device <n> | --rtsp <url> --drift-only true [--out <site.json>]
               (no window: renews only the drift reference from the saved static zones, e.g. after a small
-               camera movement; stop the service first, it holds the camera)
+               camera movement; stop the service first if it holds a USB camera)
+          TrafficCounter.Calibrator --device <n> | --rtsp <url> | --image <photo.jpg> --camera-check true
+              (no window, changes nothing: how far the camera has turned since the drift reference was made)
+
+        Camera model (ADR-0070): if the configuration has one (TrafficCounter:Site:Camera) and a drift reference
+        exists, saving (s) and --drift-only turn the model with the camera before the reference is renewed, and
+        keep a copy of the configuration. The window shows the model's road in orange; it lies on the kerbs if
+        model and camera fit together. c in the window or --follow-camera false leave the model as it is, e.g. to
+        renew a reference that is older than the model.
 
         With --device, the camera settings (focus, exposure, format) come from TrafficCounter:Source:Usb in the
         configuration, as in the service.
@@ -64,7 +72,15 @@ static int Run(Dictionary<string, string> options)
         return 1;
     }
 
-    var session = new CalibrationSession(image, SiteConfigurationFile.Read(output), output, ModelAspect(output));
+    var session = new CalibrationSession(
+        image, SiteConfigurationFile.Read(output), output, ModelAspect(output),
+        followCamera: options.GetValueOrDefault("follow-camera") is not ("false" or "no"));
+    if (options.GetValueOrDefault("camera-check") is "true" or "yes")
+    {
+        Console.WriteLine(session.CameraStatus());
+        return 0;
+    }
+
     if (options.TryGetValue("render", out string? renderPath))
     {
         RecordingPolicy.EnsureNotInPublicRepository(renderPath); // shows the site

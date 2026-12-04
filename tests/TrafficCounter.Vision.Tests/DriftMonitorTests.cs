@@ -63,6 +63,30 @@ public class DriftMonitorTests
     }
 
     [Fact]
+    public void Matches_give_old_and_new_position_of_the_features()
+    {
+        using Mat scene = Scene();
+        DriftReference reference = DriftMonitor.CreateReference(scene, Zones);
+        using Mat moved = Transform(scene, dx: 12, dy: -7);
+
+        IReadOnlyList<(Point2f From, Point2f To)> matches = DriftMonitor.Matches(moved, reference);
+
+        Assert.True(matches.Count > 300, $"{matches.Count} matches");
+        int right = matches.Count(m => Math.Abs(m.To.X - m.From.X - 12) < 1.5 && Math.Abs(m.To.Y - m.From.Y + 7) < 1.5);
+        Assert.True(right > 0.7 * matches.Count, $"{right} of {matches.Count}");
+    }
+
+    [Fact]
+    public void No_matches_for_an_image_of_another_size()
+    {
+        using Mat scene = Scene();
+        DriftReference reference = DriftMonitor.CreateReference(scene, Zones);
+        using var small = new Mat(scene, new Rect(0, 0, 640, 360));
+
+        Assert.Empty(DriftMonitor.Matches(small, reference));
+    }
+
+    [Fact]
     public void Rotation_is_measured()
     {
         using Mat scene = Scene();

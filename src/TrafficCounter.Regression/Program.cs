@@ -35,6 +35,7 @@ if (args is ["-h" or "--help", ..])
                                     [--standing-reset 2] [--min-end-beyond 0] [--weigh-votes none|width]
                                     [--two-wheeler-confidence 0.3/0.35|off]
                                     [--standing-gate 2] [--standing-min-iou 0.5] [--split-reversal 0.75] [--late-start 0.08]
+                                    [--stitch-max-backward 0.5] [--part-of-vehicle 0.5] [--lost-in-view 2] [--early-end 0.04]
                                     [--duplicate-seconds 0.9] [--motion-reference 1]
           (load settings as in the service, ADR-0029; the run also reports the computing load)
           TrafficCounter.Regression --video <video.mp4> --trace <mm:ss-mm:ss> [--config ...] [--model ...]
@@ -112,6 +113,18 @@ if (options.TryGetValue("standing-gate", out string? standingGate))
 if (options.TryGetValue("standing-min-iou", out string? standingIoU))
 {
     trackerSettings = trackerSettings with { StandingMinIoU = double.Parse(standingIoU, CultureInfo.InvariantCulture) };
+}
+
+if (options.TryGetValue("stitch-max-backward", out string? stitchBackward))
+{
+    // Box widths a detection may reach behind a lost track to be stitched to it (ADR-0071), e.g. 0.5; 0: off.
+    trackerSettings = trackerSettings with { StitchMaxBackward = double.Parse(stitchBackward, CultureInfo.InvariantCulture) };
+}
+
+if (options.TryGetValue("lost-in-view", out string? lostInView))
+{
+    // Seconds a fast track may stay lost while it must still be in the image (ADR-0073), e.g. 2; 0: off.
+    trackerSettings = trackerSettings with { LostTimeoutInView = TimeSpan.FromSeconds(double.Parse(lostInView, CultureInfo.InvariantCulture)) };
 }
 
 if (options.TryGetValue("split-reversal", out string? splitReversal))
@@ -517,6 +530,18 @@ SiteOptions SiteFor(string video)
         recordedSite.DuplicateSeconds = float.Parse(duplicateSeconds, CultureInfo.InvariantCulture);
     }
 
+    if (options.TryGetValue("part-of-vehicle", out string? partOfVehicle))
+    {
+        // Share of its frames a two-wheeler track lay inside a motor vehicle's box to be a part of it (ADR-0072); 0: off.
+        recordedSite.PartOfVehicleShare = float.Parse(partOfVehicle, CultureInfo.InvariantCulture);
+    }
+
+    if (options.TryGetValue("early-end", out string? earlyEnd))
+    {
+        // Fraction of the image width the front edge of an ending track may be before the line to be counted (ADR-0074); 0: off.
+        recordedSite.EarlyEndFraction = float.Parse(earlyEnd, CultureInfo.InvariantCulture);
+    }
+
     if (options.TryGetValue("weigh-votes", out string? weigh))
     {
         recordedSite.WeighVotesByWidth = weigh is "width";
@@ -665,7 +690,7 @@ static async Task<(EvaluationResult Result, string Load, List<DetectedPassage> D
     string load = string.Create(CultureInfo.InvariantCulture,
         $"{processed}/{frames} frames processed ({processed / videoSeconds:0.0} fps), detector on {runs} ({(processed == 0 ? 0 : 100.0 * runs / processed):0} %), "
         + $"{(runs == 0 ? 0 : detectMilliseconds / runs):0.0} ms per run, {detectMilliseconds / videoSeconds:0} ms detector time per video second, "
-        + $"wall {wall.Elapsed.TotalSeconds:0} s, {skipped} skipped by motion gate{(tracker.StandingGateCount > 0 ? $", {tracker.StandingGateCount} detections kept off standing tracks" : "")}{(tracker.ReversalCount > 0 ? $", {tracker.ReversalCount} tracks split at a reversal" : "")}{(lateStarts > 0 ? $", {lateStarts} counted from a start beyond the line" : "")}");
+        + $"wall {wall.Elapsed.TotalSeconds:0} s, {skipped} skipped by motion gate{(tracker.StandingGateCount > 0 ? $", {tracker.StandingGateCount} detections kept off standing tracks" : "")}{(tracker.ReversalCount > 0 ? $", {tracker.ReversalCount} tracks split at a reversal" : "")}{(tracker.StitchBackwardCount > 0 ? $", {tracker.StitchBackwardCount} detections reaching behind a lost track" : "")}{(lateStarts > 0 ? $", {lateStarts} counted from a start beyond the line" : "")}");
     if (speeds.Count > 0)
     {
         load += string.Create(CultureInfo.InvariantCulture,

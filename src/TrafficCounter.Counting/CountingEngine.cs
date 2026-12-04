@@ -74,6 +74,10 @@ public sealed class CountingEngine(CountingSettings settings)
         }
 
         UpdateCouplings(result.Active, result.Timestamp);
+        if (settings.PartOfVehicleShare > 0)
+        {
+            NoteParts(result.Active);
+        }
 
         if (settings.LateStartPixels > 0)
         {
@@ -98,7 +102,12 @@ public sealed class CountingEngine(CountingSettings settings)
         {
             if (_tracks.TryGetValue(trackId, out TrackState? state))
             {
-                if (IsReadyToEmit(state) && state.EndedOnFarSide && state.DistanceBeyondLine >= settings.MinEndBeyondPixels)
+                ConsiderEarlyEnd(state);
+                if (IsReadyToEmit(state) && state.EndedWhereItStood(settings.StandingRadiusRatio))
+                {
+                    _uncounted.Add(state.ToUncounted(UncountedReason.StoodStill));
+                }
+                else if (IsReadyToEmit(state) && (state.EarlyEnd || (state.EndedOnFarSide && state.DistanceBeyondLine >= settings.MinEndBeyondPixels)))
                 {
                     AddOrReport(passages, state);
                 }
@@ -118,7 +127,7 @@ public sealed class CountingEngine(CountingSettings settings)
     public IReadOnlyList<VehiclePassageEvent> Flush()
     {
         List<VehiclePassageEvent> passages = [];
-        foreach (TrackState state in _tracks.Values.Where(s => IsReadyToEmit(s) && s.EndedOnFarSide).ToList())
+        foreach (TrackState state in _tracks.Values.Where(s => IsReadyToEmit(s) && s.EndedOnFarSide && !IsPartOfVehicle(s)).ToList())
         {
             Add(passages, Emit(state));
         }
@@ -130,7 +139,12 @@ public sealed class CountingEngine(CountingSettings settings)
 
     private void AddOrReport(List<VehiclePassageEvent> passages, TrackState state)
     {
-        if (!Add(passages, Emit(state)))
+        if (IsPartOfVehicle(state))
+        {
+            state.Drop();
+            _uncounted.Add(state.ToUncounted(UncountedReason.PartOfVehicle));
+        }
+        else if (!Add(passages, Emit(state)))
         {
             _uncounted.Add(state.ToUncounted(UncountedReason.Duplicate));
         }
@@ -230,12 +244,14 @@ public sealed class CountingEngine(CountingSettings settings)
             state.FirstTimestamp = timestamp;
             state.FirstDistance = distance;
             state.LateStartDecided = true; // it stood there: it did not come across the line unseen
+            state.Stood = true;
         }
 
         // A standing vehicle shows the same view frame after frame, often half hidden or cut off; its votes would
         // outweigh those of the drive past the line (a tipper unloading beyond the line turned into a trailer).
-        if (settings.StandingSeconds <= 0
-            || !state.Rests(point, settings.StandingRadiusRatio * obj.Box.Height, timestamp, settings.StandingSeconds))
+        bool rests = settings.StandingSeconds > 0
+            && state.Rests(point, settings.StandingRadiusRatio * obj.Box.Height, timestamp, settings.StandingSeconds);
+        if (!rests)
         {
             state.Vote(obj.Class, obj.Confidence, obj.Box.Width);
         }
@@ -255,6 +271,13 @@ public sealed class CountingEngine(CountingSettings settings)
 
         state.LastDistance = distance;
         state.LastTimestamp = timestamp;
+        state.LastBox = obj.Box;
+        state.WidestWidth = MathF.Max(state.WidestWidth, obj.Box.Width);
+        state.RestsNow = rests;
+        if (rests && state.Crossing is null)
+        {
+            state.StoodBeforeCrossingAt ??= point;
+        }
 
         if (MathF.Abs(distance) < settings.HysteresisPixels)
         {
@@ -309,6 +332,105 @@ public sealed class CountingEngine(CountingSettings settings)
         state.Crossing = new Crossing(side, state.FirstTimestamp - TimeSpan.FromSeconds(MathF.Max(0, start) / speed), position);
         state.EstablishedSide = side;
         state.LateStart = true;
+    }
+
+    /// <summary>Notes for each track the motor-vehicle track whose box it lies in, on the same ground line (ADR-0072).</summary>
+    private void NoteParts(IReadOnlyList<TrackedObject> active)
+    {
+        foreach (TrackedObject part in active)
+        {
+            foreach (TrackedObject whole in active)
+            {
+                if (whole.TrackId != part.TrackId && !IsTwoWheeler(_tracks[whole.TrackId].LeadingClass) && LiesWithin(part.Box, whole.Box))
+                {
+                    _tracks[part.TrackId].NoteInside(whole.TrackId);
+                    break;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// True if <paramref name="part"/> is the smaller box, lies inside <paramref name="whole"/> and stands on the same
+    /// ground line: it occupies road that the other vehicle occupies. A cyclist beside a car stands on another line.
+    /// </summary>
+    private static bool LiesWithin(BoundingBox part, BoundingBox whole)
+    {
+        float tolerance = 0.1f * whole.Height;
+        return part.Width * part.Height < whole.Width * whole.Height
+            && part.Left >= whole.Left - tolerance && part.Right <= whole.Right + tolerance
+            && part.Top >= whole.Top - tolerance && MathF.Abs(part.Bottom - whole.Bottom) <= tolerance;
+    }
+
+    /// <summary>
+    /// True if the track is a two-wheeler that lay inside one motor-vehicle track for most of its frames, and that
+    /// vehicle crossed the line too: then the vehicle is counted by its own track (ADR-0072).
+    /// </summary>
+    private bool IsPartOfVehicle(TrackState state)
+    {
+        if (settings.PartOfVehicleShare <= 0 || !IsTwoWheeler(state.FinalClass(settings.WeighVotesByWidth)))
+        {
+            return false;
+        }
+
+        // A few frames of a piece of a vehicle whose own track crossed at that moment, counted or still to be emitted.
+        if (state.Crossing is { } own && (state.LastTimestamp - state.FirstTimestamp).TotalSeconds < settings.PartOfVehicleMaxSeconds
+            && (_recent.Any(r => !IsTwoWheeler(r.Class) && r.Direction == own.Direction
+                    && (r.PassedAt - own.At).Duration().TotalSeconds <= settings.PartOfVehicleMaxSeconds)
+                || _tracks.Values.Any(o => o != state && !o.Emitted && !o.IsTrailer && !IsTwoWheeler(o.LeadingClass)
+                    && o.Crossing is { } other && other.Side == own.Side
+                    && (other.At - own.At).Duration().TotalSeconds <= settings.PartOfVehicleMaxSeconds)))
+        {
+            return true;
+        }
+
+        if (state.Carrier is not { } carrier
+            || carrier.Frames < settings.MinTrackFrames || carrier.Frames < settings.PartOfVehicleShare * state.Frames)
+        {
+            return false;
+        }
+
+        return _recent.Any(r => r.TrackId == carrier.TrackId)
+            || (_tracks.TryGetValue(carrier.TrackId, out TrackState? whole) && whole.Crossing is not null && !whole.IsTrailer);
+    }
+
+    /// <summary>
+    /// Counts a track that ended before its point crossed the line, with the front edge of its last box at the line
+    /// and driving towards it at speed: the vehicle crossed without being detected any more (ADR-0074). The crossing
+    /// time is extrapolated; like a late start the passage gives way to any other passage of that moment.
+    /// </summary>
+    private void ConsiderEarlyEnd(TrackState state)
+    {
+        if (settings.EarlyEndPixels <= 0 || state.Crossing is not null || state.Emitted || state.IsTrailer || state.Stood
+            || state.LastDistance is not float last || state.Frames < settings.MinTrackFrames)
+        {
+            return;
+        }
+
+        double elapsed = (state.LastTimestamp - state.FirstTimestamp).TotalSeconds;
+        int side = MathF.Sign(last);
+        if (side == 0 || elapsed < settings.LateStartSeconds || MathF.Abs(last) < settings.HysteresisPixels)
+        {
+            return;
+        }
+
+        BoundingBox box = state.LastBox;
+        float front = state.VelocityX < 0 ? box.Left : box.Right;
+        var frontPoint = new Point2(front, box.Bottom);
+        float frontBefore = settings.Line.SignedDistance(frontPoint) * side; // negative once the front is across
+        float speed = (state.FirstDistance - last) * side / (float)elapsed; // towards the line, over the whole track
+        float minSpeed = settings.EarlyEndMinSpeedRatio * box.Height;
+        float position = settings.Line.Project(box.BottomCenter);
+        if (frontBefore > settings.EarlyEndPixels || speed < minSpeed || speed * elapsed < 0.5f * box.Width || MathF.Abs(state.VelocityX) < minSpeed
+            || MathF.Sign(settings.Line.SignedDistance(new Point2(box.BottomCenter.X + state.VelocityX, box.Bottom)) - last) == side
+            || position < -settings.SegmentMargin || position > 1 + settings.SegmentMargin)
+        {
+            return;
+        }
+
+        state.Crossing = new Crossing(-side, state.LastTimestamp + TimeSpan.FromSeconds(MathF.Abs(last) / speed), position);
+        state.LateStart = true;
+        state.EarlyEnd = true;
     }
 
     /// <summary>Looks for the vehicle each track directly follows and confirms rigid couplings.</summary>
@@ -406,6 +528,7 @@ public sealed class CountingEngine(CountingSettings settings)
     private sealed class TrackState(int trackId)
     {
         private const float VelocitySmoothing = 0.3f;
+        private const double MaxSpeedSampleGapSeconds = 0.5;
 
         private readonly Dictionary<VehicleClass, float> _votes = [];
         private readonly List<(VehicleClass Class, float Confidence, float Width)> _frameVotes = [];
@@ -424,9 +547,31 @@ public sealed class CountingEngine(CountingSettings settings)
         private bool _rests;
         private int _votesAtRest;
 
+        private readonly Dictionary<int, int> _insideFrames = [];
+
         public int TrackId => trackId;
 
         public bool Emitted { get; private set; }
+
+        /// <summary>The track in whose box this one lay most often, with the number of frames (ADR-0072).</summary>
+        public (int TrackId, int Frames)? Carrier
+        {
+            get
+            {
+                if (_insideFrames.Count == 0)
+                {
+                    return null;
+                }
+
+                KeyValuePair<int, int> best = _insideFrames.MaxBy(f => f.Value);
+                return (best.Key, best.Value);
+            }
+        }
+
+        public void NoteInside(int otherTrackId) => _insideFrames[otherTrackId] = _insideFrames.GetValueOrDefault(otherTrackId) + 1;
+
+        /// <summary>Ends the track's part in counting without a passage.</summary>
+        public void Drop() => Emitted = true;
 
         public int Frames { get; set; }
 
@@ -449,6 +594,32 @@ public sealed class CountingEngine(CountingSettings settings)
 
         /// <summary>True if the crossing was not seen but concluded from a start beyond the line.</summary>
         public bool LateStart { get; set; }
+
+        /// <summary>True if the track ended at the line and the crossing was concluded from its speed (ADR-0074).</summary>
+        public bool EarlyEnd { get; set; }
+
+        /// <summary>True if the track stood for a while before it moved (a parked or waiting vehicle, a fixed false detection).</summary>
+        public bool Stood { get; set; }
+
+        /// <summary>Widest box of the track.</summary>
+        public float WidestWidth { get; set; }
+
+        /// <summary>True if the track has been standing on one point in its last frame.</summary>
+        public bool RestsNow { get; set; }
+
+        /// <summary>
+        /// True if the track stood before its point changed sides, and stands at its end less than
+        /// <paramref name="ratio"/> widths of its widest box from where it stood then: it has not driven through,
+        /// whatever its point did in between (ADR-0075).
+        /// </summary>
+        public bool EndedWhereItStood(float ratio) =>
+            RestsNow && StoodBeforeCrossingAt is Point2 first && MathF.Abs(LastBox.BottomCenter.X - first.X) < ratio * WidestWidth;
+
+        /// <summary>Where the track first stood while its point had not changed sides yet.</summary>
+        public Point2? StoodBeforeCrossingAt { get; set; }
+
+        /// <summary>Box of the last frame.</summary>
+        public BoundingBox LastBox { get; set; }
 
         /// <summary>Smoothed horizontal speed of the bottom-center point in pixels per second.</summary>
         public float VelocityX { get; private set; }
@@ -664,6 +835,14 @@ public sealed class CountingEngine(CountingSettings settings)
                 if (kmh is not null && speed.CaptureRateDeviates(captureRatio))
                 {
                     kmh = null; // the frame timestamps do not match the moments shown (ADR-0063)
+                    discarded = true;
+                }
+
+                // Positions before and after a stretch in which the vehicle was not detected (glare at the line,
+                // ADR-0073) come from different parts of its box; a speed across that gap is not reliable.
+                if (kmh is not null && used.Zip(used.Skip(1), (a, b) => b.Seconds - a.Seconds).Any(gap => gap > MaxSpeedSampleGapSeconds))
+                {
+                    kmh = null;
                     discarded = true;
                 }
             }

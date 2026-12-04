@@ -1,5 +1,6 @@
 using OpenCvSharp;
 using TrafficCounter.Core.Geometry;
+using TrafficCounter.Counting;
 using TrafficCounter.Pipeline;
 using TrafficCounter.Vision;
 
@@ -7,8 +8,12 @@ namespace TrafficCounter.Calibrator;
 
 /// <summary>Interactive editing of the site geometry with mouse clicks on a still image.</summary>
 /// <param name="modelAspect">Width/height of the detector input (e.g. 640x192 = 3.3), to show how well the band fits.</param>
-internal sealed class CalibrationSession(Mat image, SiteOptions site, string outputPath, double? modelAspect = null)
+/// <param name="followCamera">Let the camera model follow a turned camera when saving (ADR-0070).</param>
+internal sealed class CalibrationSession(Mat image, SiteOptions site, string outputPath, double? modelAspect = null, bool followCamera = true)
 {
+    /// <summary>Image movement (pixels) below which the camera model is left as it is.</summary>
+    private const double FollowFromPixels = 0.5;
+
     private const string WindowName = "TrafficCounter calibrator";
     private const int DisplayWidth = 1280;
 
@@ -28,6 +33,9 @@ internal sealed class CalibrationSession(Mat image, SiteOptions site, string out
     private MouseCallback? _callback; // keep the delegate alive while OpenCV holds it
     private Mode _mode = Mode.None;
     private bool _dirty;
+    private bool _followCamera = followCamera;
+    private bool _cameraChecked;
+    private CameraRefit? _follow;
     private string _status = "Choose a mode: b band, w band sides, l line, k kerbs, z zone, i ignore zone";
 
     public void Run()
@@ -82,6 +90,12 @@ internal sealed class CalibrationSession(Mat image, SiteOptions site, string out
                     _dirty = true;
                     _status = "Ignore zones cleared";
                     break;
+                case 'c':
+                    _followCamera = !_followCamera;
+                    _status = site.Camera is null
+                        ? "No camera model in the configuration"
+                        : _followCamera ? $"Camera model follows on save: {CameraStatus()}" : "Camera model stays as it is on save";
+                    break;
                 case 'x':
                     site.StaticZones.Clear();
                     _dirty = true;
@@ -89,10 +103,17 @@ internal sealed class CalibrationSession(Mat image, SiteOptions site, string out
                     break;
                 case 's':
                     site.Validate();
+                    string? camera = FollowCamera(); // before the drift reference is renewed: it is what the model belongs to
                     SiteConfigurationFile.WriteGeometry(outputPath, site);
                     SaveDriftReference();
                     _dirty = false;
                     Console.WriteLine(_status);
+                    if (camera is not null)
+                    {
+                        Console.WriteLine(camera);
+                        _status = $"{_status}; {camera}";
+                    }
+
                     break;
                 case 'q' or 27:
                     if (_dirty)
@@ -127,11 +148,111 @@ internal sealed class CalibrationSession(Mat image, SiteOptions site, string out
         _status = $"Saved to {outputPath}, drift reference with {reference.Points.Count} features";
     }
 
-    /// <summary>Renews only the drift reference from the saved static zones (no window, geometry unchanged).</summary>
+    /// <summary>
+    /// Renews only the drift reference from the saved static zones (no window, geometry unchanged). The camera model
+    /// follows first, if there is one.
+    /// </summary>
     public string RenewDriftReference()
     {
+        string? camera = FollowCamera();
         SaveDriftReference();
-        return _status;
+        return camera is null ? _status : $"{_status}{Environment.NewLine}{camera}";
+    }
+
+    /// <summary>How far the camera has turned since the drift reference was made; changes nothing.</summary>
+    public string CameraStatus()
+    {
+        if (site.Camera is null)
+        {
+            return "no camera model in the configuration";
+        }
+
+        if (Follow() is not { } refit)
+        {
+            return "no drift reference to compare with";
+        }
+
+        return refit.Succeeded ? $"{CameraFollower.Describe(refit)}; {SpeedError(refit)}" : CameraFollower.Describe(refit);
+    }
+
+    /// <summary>What the turn does to speeds if the model does not follow, in the middle of each lane.</summary>
+    private string SpeedError(CameraRefit refit)
+    {
+        CameraModel old = site.Camera!.Model.ForFrame(image.Width, image.Height);
+        double width = 5.5; // meters, if no kerbs are set
+        if (site.NearKerb is float near)
+        {
+            LineSegment line = site.Line(image.Size());
+            Point2 kerb = line.Start + ((line.End - line.Start) * near);
+            width = old.ToRoad(kerb.X, kerb.Y).Across;
+        }
+
+        return FormattableString.Invariant(
+            $"speeds without following: far lane {CameraFollower.SpeedErrorPercent(old, refit.Model!, width / 4):+0.0;-0.0} %, near lane {CameraFollower.SpeedErrorPercent(old, refit.Model!, width * 3 / 4):+0.0;-0.0} %");
+    }
+
+    /// <summary>The comparison of the image with the drift reference on disk, made once.</summary>
+    private CameraRefit? Follow()
+    {
+        if (!_cameraChecked)
+        {
+            _follow = CameraFollower.Follow(site, image, DriftReference.Load(DriftReference.PathFor(outputPath)));
+            _cameraChecked = true;
+        }
+
+        return _follow;
+    }
+
+    /// <summary>The camera model as it will be saved: turned with the camera if that is on and possible.</summary>
+    private CameraModel? CameraForDisplay(Size size)
+    {
+        if (site.Camera is null || Math.Abs(((double)size.Width / size.Height) - (site.Camera.ReferenceWidth / site.Camera.ReferenceHeight)) > 0.01)
+        {
+            return null;
+        }
+
+        CameraModel model = _followCamera && Follow() is { Succeeded: true, RmsBefore: >= FollowFromPixels } refit
+            ? refit.Model!
+            : site.Camera.Model;
+        return model.ForFrame(size.Width, size.Height);
+    }
+
+    /// <summary>
+    /// Turns the camera model with the camera and writes it (ADR-0070). Keeps a copy of the configuration, and of the
+    /// drift reference if the model could not follow, so that nothing is lost. Null if there is nothing to say.
+    /// </summary>
+    private string? FollowCamera()
+    {
+        if (site.Camera is null || !_followCamera || Follow() is not { } refit)
+        {
+            return null;
+        }
+
+        string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+        string result;
+        if (!refit.Succeeded)
+        {
+            string referencePath = DriftReference.PathFor(outputPath);
+            File.Copy(referencePath, $"{referencePath}.bak-{stamp}", overwrite: true);
+            result = $"WARNING: camera model {CameraFollower.Describe(refit)}. Check the road overlay; "
+                + $"the old drift reference is kept as {Path.GetFileName(referencePath)}.bak-{stamp}";
+        }
+        else if (refit.RmsBefore < FollowFromPixels)
+        {
+            result = $"Camera model unchanged: {CameraFollower.Describe(refit)}";
+        }
+        else
+        {
+            File.Copy(outputPath, $"{outputPath}.bak-{stamp}", overwrite: true);
+            CameraFollower.Apply(site, refit);
+            SiteConfigurationFile.WriteCameraRotation(outputPath, site.Camera.Rotation);
+            result = $"Camera model followed: {CameraFollower.Describe(refit)}; previous configuration in {Path.GetFileName(outputPath)}.bak-{stamp}";
+        }
+
+        // The reference is renewed next; from then on image and model belong together again.
+        _follow = null;
+        _cameraChecked = true;
+        return result;
     }
 
     private void Start(Mode mode, string status)
@@ -228,6 +349,7 @@ internal sealed class CalibrationSession(Mat image, SiteOptions site, string out
     /// <summary>Writes the current geometry drawn onto the image, without interaction (for checking a configuration).</summary>
     public void RenderTo(string path)
     {
+        _followCamera = false; // show what is saved, not what a save would write
         _status = $"Configuration {Path.GetFileName(outputPath)}";
         using Mat display = Render();
         Cv2.ImWrite(path, display);
@@ -253,6 +375,7 @@ internal sealed class CalibrationSession(Mat image, SiteOptions site, string out
         }
 
         LineSegment line = site.Line(size);
+        DrawRoadModel(display, line);
         Cv2.Line(display, ToPoint(line.Start), ToPoint(line.End), new Scalar(0, 220, 255), 3);
         DrawDirectionHint(display, line);
         foreach ((float? position, string label) in new[] { (site.FarKerb, "far kerb"), (site.NearKerb, "near kerb") })
@@ -272,8 +395,119 @@ internal sealed class CalibrationSession(Mat image, SiteOptions site, string out
 
         Label(display, _status, new Point(10, 28));
         Label(display, BandInfo(), new Point(10, 54));
-        Label(display, "b band  w sides  l line  k kerbs  z zone  x clear  i ignore  u clear  s save  q quit", new Point(10, size.Height - 12));
+        Label(display, "b band  w sides  l line  k kerbs  z zone  x clear  i ignore  u clear  c camera model  s save  q quit", new Point(10, size.Height - 12));
         return display;
+    }
+
+    /// <summary>
+    /// The road of the camera model (ADR-0056): its far edge and, with kerbs set, its near edge 20 m to both sides of
+    /// the model's origin, with a tick every 5 m. Lies on the kerbs if model and camera fit together. A road with
+    /// edges that are not straight is drawn from the edges of the configuration (<c>Site:Camera:RoadEdges</c>).
+    /// </summary>
+    private void DrawRoadModel(Mat display, LineSegment line)
+    {
+        if (CameraForDisplay(display.Size()) is not { } model)
+        {
+            return;
+        }
+
+        var color = new Scalar(0, 140, 255);
+        if (site.Camera!.RoadEdgePoints() is { Count: > 0 } mapped)
+        {
+            DrawRoadEdges(display, model, mapped, color);
+            return;
+        }
+
+        List<double> edges = [0];
+        if (site.NearKerb is float near)
+        {
+            Point2 kerb = line.Start + ((line.End - line.Start) * near);
+            edges.Add(model.ToRoad(kerb.X, kerb.Y).Across);
+        }
+
+        foreach (double across in edges)
+        {
+            Point? previous = null;
+            for (int along = -20; along <= 20; along++)
+            {
+                Point? point = RoadPoint(model, along, across, display.Size());
+                if (previous is { } from && point is { } to)
+                {
+                    Cv2.Line(display, from, to, color, 1, LineTypes.AntiAlias);
+                }
+
+                previous = point;
+            }
+        }
+
+        for (int along = -20; along <= 20; along += 5)
+        {
+            if (RoadPoint(model, along, edges[0], display.Size()) is { } far && RoadPoint(model, along, edges[^1], display.Size()) is { } nearPoint)
+            {
+                if (edges.Count > 1)
+                {
+                    Cv2.Line(display, far, nearPoint, color, 1, LineTypes.AntiAlias);
+                }
+
+                Cv2.Circle(display, far, 3, color, -1);
+                Label(display, $"{along} m", far + new Point(4, -6));
+            }
+        }
+    }
+
+    private static void DrawRoadEdges(
+        Mat display, CameraModel model, IReadOnlyList<IReadOnlyList<(double Along, double Across)>> edges, Scalar color)
+    {
+        foreach (IReadOnlyList<(double Along, double Across)> edge in edges)
+        {
+            Point? previous = null;
+            for (int i = 1; i < edge.Count; i++)
+            {
+                // Pieces of at most half a meter: the lens bends a straight piece of road.
+                int steps = Math.Max(1, (int)Math.Ceiling(Math.Abs(edge[i].Along - edge[i - 1].Along) / 0.5));
+                for (int step = i == 1 ? 0 : 1; step <= steps; step++)
+                {
+                    double t = (double)step / steps;
+                    Point? point = RoadPoint(
+                        model,
+                        edge[i - 1].Along + ((edge[i].Along - edge[i - 1].Along) * t),
+                        edge[i - 1].Across + ((edge[i].Across - edge[i - 1].Across) * t),
+                        display.Size());
+                    if (previous is { } from && point is { } to)
+                    {
+                        Cv2.Line(display, from, to, color, 1, LineTypes.AntiAlias);
+                    }
+
+                    previous = point;
+                }
+            }
+        }
+
+        for (int along = -20; along <= 20; along += 5)
+        {
+            if (CameraModelOptions.AcrossAt(edges[0], along) is not { } first
+                || RoadPoint(model, along, first, display.Size()) is not { } far)
+            {
+                continue;
+            }
+
+            if (edges.Count > 1 && CameraModelOptions.AcrossAt(edges[^1], along) is { } last
+                && RoadPoint(model, along, last, display.Size()) is { } near)
+            {
+                Cv2.Line(display, far, near, color, 1, LineTypes.AntiAlias);
+            }
+
+            Cv2.Circle(display, far, 3, color, -1);
+            Label(display, $"{along} m", far + new Point(4, -6));
+        }
+    }
+
+    private static Point? RoadPoint(CameraModel model, double along, double across, Size size)
+    {
+        (double x, double y, double z) = model.OnRoad(along, across);
+        return model.Project(x, y, z) is { } p && p.X >= 0 && p.X < size.Width && p.Y >= 0 && p.Y < size.Height
+            ? new Point((int)Math.Round(p.X), (int)Math.Round(p.Y))
+            : null;
     }
 
     /// <summary>Band size in image pixels and its aspect ratio next to the model's: the closer, the larger the vehicles in the detector input.</summary>

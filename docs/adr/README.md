@@ -22,8 +22,8 @@ Format and process: [ADR-0001](0001-use-adrs.md) · Template: [0000-template.md]
 | [0016](0016-opencvsharp.md) | OpenCvSharp4 as the OpenCV binding | accepted | 1 |
 | [0017](0017-camera-and-night-operation.md) | Camera and night operation – start with a USB webcam, night test as decision point | accepted | 0, 1 |
 | [0018](0018-training-data.md) | Training data – public datasets plus own images | accepted | 3 |
-| [0019](0019-camera-position-monitoring.md) | Monitoring the camera position and drift compensation | accepted | 1, 2, 5 |
-| [0020](0020-local-traffic-situation.md) | Local traffic situation – parking, evading, waiting, occlusion, cyclists on footpaths | accepted, pushed bicycles superseded by 0068 | 1, 2, 5 |
+| [0019](0019-camera-position-monitoring.md) | Monitoring the camera position and drift compensation | accepted, extended by 0070 | 1, 2, 5 |
+| [0020](0020-local-traffic-situation.md) | Local traffic situation – parking, evading, waiting, occlusion, cyclists on footpaths | accepted, pushed bicycles superseded by 0068, extended by 0071 and 0073 | 1, 2, 5 |
 | [0021](0021-solution-format-sln.md) | Classic solution format `.sln` instead of `.slnx` | accepted | 0 |
 | [0022](0022-issue-tracking.md) | Issue tracking on GitHub, strictly separated into public and private | accepted, points 4, 6, 7 superseded by 0045 | all |
 | [0023](0023-weather-and-image-quality.md) | Weather, backlight and image quality – measures, monitoring, weather data | accepted | 1, 3, 4 |
@@ -59,7 +59,7 @@ Format and process: [ADR-0001](0001-use-adrs.md) · Template: [0000-template.md]
 | [0053](0053-speed-clips.md) | Short videos of passages with a conspicuous speed | accepted | 5 |
 | [0054](0054-vehicle-classes-as-counted.md) | Vehicle classes as counted with the own model | accepted | 3 |
 | [0055](0055-small-vans.md) | Small vans – labelled as vans, tolerated as cars | accepted | 3 |
-| [0056](0056-speed-from-camera-model-and-near-edges.md) | Speed on a 3D camera model from the camera-near box edges | accepted | 5 |
+| [0056](0056-speed-from-camera-model-and-near-edges.md) | Speed on a 3D camera model from the camera-near box edges | accepted, extended by 0070 | 5 |
 | [0057](0057-class-factors-for-stored-speeds.md) | Class factors for speeds stored before the camera model | accepted | 5 |
 | [0058](0058-class-factors-for-two-wheelers.md) | Class factors for stored two-wheeler speeds | accepted | 5 |
 | [0059](0059-car-lane-from-the-roof-at-night.md) | Car lane from the roof at night | superseded by [0060](0060-car-lane-from-the-bottom-at-night.md) | 5 |
@@ -68,8 +68,14 @@ Format and process: [ADR-0001](0001-use-adrs.md) · Template: [0000-template.md]
 | [0062](0062-speed-zone-grows-to-twelve-positions.md) | Speed zone grows to twelve positions | accepted | 5 |
 | [0063](0063-no-speed-from-a-stalled-stream.md) | No speed from a stalled stream | accepted | 5 |
 | [0064](0064-trailers-in-the-hand-count.md) | Trailers in the hand count | accepted | 1 |
-| [0065](0065-turned-late-and-standing-tracks.md) | Turned tracks, late tracks and standing tracks | accepted, extended by 0069 | 1 |
-| [0066](0066-second-tracks-of-one-motor-vehicle.md) | Second tracks of one motor vehicle | accepted | 1 |
+| [0065](0065-turned-late-and-standing-tracks.md) | Turned tracks, late tracks and standing tracks | accepted, extended by 0069, 0074 and 0075 | 1 |
+| [0066](0066-second-tracks-of-one-motor-vehicle.md) | Second tracks of one motor vehicle | accepted, extended by 0072 | 1 |
 | [0067](0067-motion-gate-sees-slow-vehicles.md) | The motion gate sees slow vehicles; standing vehicles do not vote | accepted | 1 |
 | [0068](0068-bicycles-at-walking-pace.md) | Bicycles at walking pace are not counted | accepted | 3 |
 | [0069](0069-standing-gate-on-by-default.md) | The standing gate is on by default | accepted | 1 |
+| [0070](0070-camera-model-follows-the-camera.md) | The camera model follows a turned camera in the calibrator | accepted | 5 |
+| [0071](0071-lost-tracks-do-not-move-backwards.md) | A lost track is not continued behind where it was last seen | accepted | 1 |
+| [0072](0072-parts-of-a-motor-vehicle.md) | A two-wheeler track on a motor vehicle is a part of it | accepted | 1 |
+| [0073](0073-lost-tracks-kept-while-in-view.md) | A fast lost track is kept while the vehicle must still be in view | accepted | 1 |
+| [0074](0074-tracks-ending-at-the-line.md) | A track that ends at the line in full drive is counted | accepted | 1 |
+| [0075](0075-tracks-ending-where-they-stood.md) | A track that ends standing where it stood has not driven through | accepted | 1 |

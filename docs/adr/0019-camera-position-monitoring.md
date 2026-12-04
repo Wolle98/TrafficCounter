@@ -1,6 +1,6 @@
 # ADR-0019: Monitoring the camera position and drift compensation
 
-- **Status:** accepted
+- **Status:** accepted, extended by [ADR-0070](0070-camera-model-follows-the-camera.md) (the camera model follows from the drift reference)
 - **Date:** 2026-09-26
 - **Stage:** 1 (detection), 2 (compensation), 5 (mandatory)
 

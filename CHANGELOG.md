@@ -4,6 +4,24 @@ All programs share one version (ADR-0038). Format based on [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.19.0] – 2026-11-15
+
+### Added
+
+- Calibrator: the camera model follows a turned camera (ADR-0070). When saving or with `--drift-only true` the new orientation is fitted from the features of the drift reference found again in the current image and written to `Site:Camera:Rotation`; a copy of the configuration is kept. `--camera-check true` only reports the turn and by how much speeds are off without following; `--follow-camera false` or `c` in the window leave the model as it is. The image shows the model's road in orange.
+- Calibrator: the road overlay follows road edges that are not straight. `Site:Camera:RoadEdges` holds one line per edge as positions on the road in meters (along and across in turn, the far edge first), for instance taken from a map; without it the edges are drawn straight through the kerb marks as before (ADR-0070, addendum).
+
+### Fixed
+
+Five rules for tracks the detector loses or invents in glare (low sun on the counting line). In an hour recorded by both cameras at once they now agree on every passage (103 and 118 per direction; before, one camera missed five vehicles and the other counted one too many). Over the 49 reference videos: 3,700 right, 38 missed, 9 extra (before 3,698, 40, 9); no video is worse.
+
+- Tracker: a lost track that drives is not continued by a detection behind where it was last seen (`TrackerSettings.StitchMaxBackward`, ADR-0071). Before, a car lost in glare was taken over by a wide false detection around it and counted half a minute late without a speed, and a tractor's track was continued by the car following it.
+- Tracker: a fast lost track is kept for up to 2 s instead of 1 s while the vehicle, carried on at its speed, must still be in the image (`TrackerSettings.LostTimeoutInView`, ADR-0073). A passage whose positions in the measuring zone have a gap of more than 0.5 s gets no speed.
+- Counting: a track that ends with the front of its box at the line while driving towards it at speed is counted; the crossing time is extrapolated (`Site:EarlyEndFraction`, 0.04; 0: off; ADR-0074).
+- Counting: a part of a motor vehicle that the detector takes for a two-wheeler (the sprayer boom of a tractor, a piece of a car seen for a few frames) is not counted beside the vehicle (`Site:PartOfVehicleShare`, 0.5; 0: off; ADR-0072).
+- Counting: a track that stood before its point changed sides and ends standing about where it stood has not driven through and is not counted (a fixed false detection at the line whose box is pushed about by passing vehicles; ADR-0075).
+- Regression: `--stitch-max-backward`, `--lost-in-view`, `--early-end` and `--part-of-vehicle` switch the rules (0: off).
+
 ## [0.18.0] – 2026-11-13
 
 ### Added

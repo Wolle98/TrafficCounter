@@ -43,6 +43,22 @@ public static class SiteConfigurationFile
         File.WriteAllText(path, root.ToJsonString(Options));
     }
 
+    /// <summary>
+    /// Writes a new orientation of the camera model (ADR-0070); everything else in the file is kept. The file must
+    /// already hold a camera model.
+    /// </summary>
+    public static void WriteCameraRotation(string path, IReadOnlyList<double> rotation)
+    {
+        JsonObject root = JsonNode.Parse(File.ReadAllText(path))?.AsObject() ?? [];
+        if (root["TrafficCounter"]?["Site"]?["Camera"] is not JsonObject camera)
+        {
+            throw new InvalidOperationException($"{path} has no camera model (TrafficCounter:Site:Camera).");
+        }
+
+        camera["Rotation"] = new JsonArray([.. rotation.Select(v => (JsonNode)Math.Round(v, 8))]);
+        File.WriteAllText(path, root.ToJsonString(Options));
+    }
+
     private static JsonArray Zones(IEnumerable<RelativeRect> zones) =>
         new([.. zones.Select(z => (JsonNode)new JsonObject
         {

@@ -33,6 +33,9 @@ public sealed class ByteTracker(TrackerSettings? settings = null) : ITracker
     /// <summary>Number of detections a standing track did not take because they lay beside it (for diagnostics).</summary>
     public int StandingGateCount { get; private set; }
 
+    /// <summary>Number of detections a lost track did not take because they reached far behind it (for diagnostics).</summary>
+    public int StitchBackwardCount { get; private set; }
+
     /// <summary>Number of tracks split because they turned around since creation (for diagnostics).</summary>
     public int ReversalCount { get; private set; }
 
@@ -168,7 +171,9 @@ public sealed class ByteTracker(TrackerSettings? settings = null) : ITracker
         // A vehicle that drove out of the image does not come back; a vehicle entering there is a different one.
         // Two-wheelers and four-wheelers are never confused by occlusion, only by the detector on single frames.
         // A standing vehicle is not found again along a path: it is where it stood.
-        if (HasLeftImage(track) || IsTwoWheeler(track.Class) != IsTwoWheeler(detection.Class) || IsBesideStandingTrack(track, detection))
+        // A vehicle does not grow backwards: a box reaching far behind the track is something else.
+        if (HasLeftImage(track) || IsTwoWheeler(track.Class) != IsTwoWheeler(detection.Class) || IsBesideStandingTrack(track, detection)
+            || ReachesBehind(track, detection))
         {
             return double.PositiveInfinity;
         }
@@ -192,6 +197,33 @@ public sealed class ByteTracker(TrackerSettings? settings = null) : ITracker
         return distance / Math.Max(typicalWidth, typicalHeight);
     }
 
+    /// <summary>
+    /// True if the detection's rear edge lies far behind the rear edge of the track's last box, seen in the track's
+    /// direction of travel (ADR-0071). Occlusion only ever hides parts of a vehicle; it never extends it backwards.
+    /// </summary>
+    private bool ReachesBehind(Track track, Detection detection)
+    {
+        // Only for a track that drives: the direction of a standing one is noise, and it is found again where it stood.
+        if (_settings.StitchMaxBackward <= 0 || track.AverageVelocity is not Point2 velocity
+            || MathF.Abs(velocity.X) < _settings.SlowSpeed * track.TypicalSize.Height)
+        {
+            return false;
+        }
+
+        BoundingBox last = track.LastObservedBox;
+        float behind = velocity.X > 0 ? last.Left - detection.Box.Left : detection.Box.Right - last.Right;
+        // Nor does it drive backwards: the centre of the detection must not lie behind where the track was last seen.
+        float centre = detection.Box.Center.X - track.LastObservedCenter.X;
+        behind = Math.Max(behind, velocity.X > 0 ? -centre : centre);
+        if (behind > _settings.StitchMaxBackward * track.TypicalSize.Width)
+        {
+            StitchBackwardCount++;
+            return true;
+        }
+
+        return false;
+    }
+
     /// <summary>Last seen touching the left or right image edge while moving towards it.</summary>
     private bool HasLeftImage(Track track)
     {
@@ -205,6 +237,21 @@ public sealed class ByteTracker(TrackerSettings? settings = null) : ITracker
         return (velocity.X > 0 && box.Right >= _maxRight - margin) || (velocity.X < 0 && box.Left <= _minLeft + margin);
     }
 
+    /// <summary>
+    /// True if the track, carried on at its average velocity from where it was last seen, is still between the left
+    /// and right edge of the analysed area: the vehicle cannot have left yet (ADR-0073).
+    /// </summary>
+    private bool IsStillInView(Track track, DateTimeOffset timestamp)
+    {
+        if (track.AverageVelocity is not Point2 velocity || _maxRight <= _minLeft)
+        {
+            return false;
+        }
+
+        float x = track.LastObservedCenter.X + (velocity.X * (float)(timestamp - track.LastSeen).TotalSeconds);
+        return x > _minLeft && x < _maxRight;
+    }
+
     /// <summary>Removes the given tracks whose last detection is older than their timeout (it depends on their speed).</summary>
     private void RemoveExpired(DateTimeOffset timestamp, List<Track> candidates, List<int> removed)
     {
@@ -212,7 +259,9 @@ public sealed class ByteTracker(TrackerSettings? settings = null) : ITracker
         {
             TimeSpan timeout = track.SpeedInHeightsPerSecond < _settings.SlowSpeed
                 ? _settings.LostTimeoutStationary
-                : _settings.LostTimeoutMoving;
+                : IsStillInView(track, timestamp) && _settings.LostTimeoutInView > _settings.LostTimeoutMoving
+                    ? _settings.LostTimeoutInView
+                    : _settings.LostTimeoutMoving;
             if (timestamp - track.LastSeen > timeout)
             {
                 track.MarkRemoved();

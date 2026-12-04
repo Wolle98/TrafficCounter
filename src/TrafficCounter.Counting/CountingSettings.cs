@@ -76,6 +76,21 @@ namespace TrafficCounter.Counting;
 /// about the lane. Two vehicles cannot follow each other that closely; a cyclist beside a car can, and one of the
 /// two is then lost if the other was a late start.
 /// </param>
+/// <param name="PartOfVehicleShare">
+/// A two-wheeler track whose box lay inside the box of one motor-vehicle track, standing on the same ground line, in
+/// at least this share of its frames is a part of that vehicle (a sprayer boom, a wheel, a load) and is not counted,
+/// provided the motor vehicle crosses too (ADR-0072). A real two-wheeler cannot be where a motor vehicle is. 0: off.
+/// With the rule on, a two-wheeler track shorter than <paramref name="PartOfVehicleMaxSeconds"/> that crosses within
+/// that time of a motor vehicle in the same direction is a part of it as well: the detector saw a piece of the
+/// vehicle for a few frames while it had lost the vehicle itself.
+/// </param>
+/// <param name="EarlyEndPixels">
+/// A track that ends before its point crossed the line, with the front edge of its last box at most this far before
+/// the line and driving towards it at speed, is counted: the vehicle was no longer detected (glare at the line), but
+/// it cannot have stopped or turned off within half its own length (ADR-0074). The mirror image of
+/// <paramref name="LateStartPixels"/>; the passage counts as one whose crossing was not seen. 0: off.
+/// </param>
+/// <param name="EarlyEndMinSpeedRatio">Speed towards the line such a track must have, in box heights per second.</param>
 public sealed record CountingSettings(
     LineSegment Line,
     float HysteresisPixels = 8f,
@@ -95,7 +110,11 @@ public sealed record CountingSettings(
     float LateStartMinSpeedRatio = 2f,
     float LateStartSeconds = 0.3f,
     float LateStartDuplicateSeconds = 0.5f,
-    float DuplicateAnyPositionSeconds = 0f);
+    float DuplicateAnyPositionSeconds = 0f,
+    float PartOfVehicleShare = 0f,
+    float PartOfVehicleMaxSeconds = 0.5f,
+    float EarlyEndPixels = 0f,
+    float EarlyEndMinSpeedRatio = 1f);
 
 /// <summary>
 /// One position of a track for the speed estimate: the box of a processed frame near the counting line.

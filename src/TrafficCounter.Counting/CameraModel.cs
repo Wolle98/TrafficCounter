@@ -58,6 +58,23 @@ public sealed record CameraModel(
     public CameraModel ForCrop(double top, double bottom) =>
         this with { CropTop = CropTop + (top * CropHeight), CropHeight = (bottom - top) * CropHeight };
 
+    /// <summary>
+    /// The same camera turned to another orientation (ADR-0070). Not done with a <c>with</c> expression, which would
+    /// keep the rotation matrix of the old orientation.
+    /// </summary>
+    public CameraModel WithRotation(IReadOnlyList<double> rotation) =>
+        new(ReferenceWidth, ReferenceHeight, Focal, PrincipalX, PrincipalY, K1, DistortionScale, rotation, Center, Ground,
+            RoadOrigin, RoadAxis, AcrossAxis)
+        {
+            CropTop = CropTop,
+            CropHeight = CropHeight,
+            FrameWidth = FrameWidth,
+            FrameHeight = FrameHeight,
+        };
+
+    /// <summary>World direction (not normalised) in which the camera sees a frame point.</summary>
+    public (double X, double Y, double Z) Direction(double x, double y) => Ray(x, y);
+
     /// <summary>Principal point's x in frame pixels: left of it a box's left edge is the vehicle's camera-near edge.</summary>
     public double PrincipalFrameX => PrincipalX * FrameWidth / ReferenceWidth;
 
@@ -225,7 +242,7 @@ public sealed record CameraModel(
     private double[] Matrix => _matrix ??= RotationMatrix(Rotation[0], Rotation[1], Rotation[2]);
 
     /// <summary>Row-major rotation matrix of a rotation vector (Rodrigues' formula).</summary>
-    private static double[] RotationMatrix(double rx, double ry, double rz)
+    internal static double[] RotationMatrix(double rx, double ry, double rz)
     {
         double theta = Math.Sqrt((rx * rx) + (ry * ry) + (rz * rz));
         if (theta < 1e-12)

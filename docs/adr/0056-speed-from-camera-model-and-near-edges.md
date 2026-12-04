@@ -1,6 +1,6 @@
 # ADR-0056: Speed on a 3D camera model from the camera-near box edges
 
-- **Status:** accepted
+- **Status:** accepted, extended by [ADR-0070](0070-camera-model-follows-the-camera.md) (the model follows a turned camera in the calibrator)
 - **Date:** 2026-10-31
 - **Stage:** 5
 - **Supersedes:** [ADR-0034](0034-speed-scale-from-road-marking.md) for cameras with a camera model (the linear scale between the kerbs stays for cameras without one)
