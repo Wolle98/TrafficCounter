@@ -22,16 +22,25 @@ public sealed class MotionGateOptions
 
     /// <summary>The detector runs at least this often even without motion, as a safety net.</summary>
     public double MaxSkipSeconds { get; set; } = 5;
+
+    /// <summary>
+    /// Each frame is also compared with one about this old: a vehicle creeping along changes too little from one
+    /// frame to the next, but enough within a second (ADR-0067). 0 compares with the previous frame only.
+    /// </summary>
+    public double ReferenceSeconds { get; set; } = 1;
 }
 
 /// <summary>
 /// Decides per frame whether the detector has to run: only if something moves in the evaluation band, shortly
-/// after that, or at least every few seconds (ADR-0029). Compares each frame with the previous one on a small
-/// blurred greyscale copy of the band; parked vehicles and empty night streets cost almost nothing. Not thread-safe.
+/// after that, or at least every few seconds (ADR-0029). Compares each frame with the previous one and with one
+/// about a second old (ADR-0067) on a small blurred greyscale copy of the band; parked vehicles and empty night
+/// streets cost almost nothing. Not thread-safe.
 /// </summary>
 public sealed class MotionGate(MotionGateOptions options) : IDisposable
 {
     private Mat? _previous;
+    private Mat? _reference;
+    private DateTimeOffset _referenceAt;
     private Mat? _mask;
     private DateTimeOffset _lastMotion = DateTimeOffset.MinValue;
     private DateTimeOffset _lastRun = DateTimeOffset.MinValue;
@@ -60,14 +69,29 @@ public sealed class MotionGate(MotionGateOptions options) : IDisposable
         if (_previous is not null && !first)
         {
             _mask ??= CreateMask(blurred.Size(), ignore, scale);
-            using Mat difference = new();
-            Cv2.Absdiff(blurred, _previous, difference);
-            using Mat changed = difference.Threshold(options.PixelThreshold, 255, ThresholdTypes.Binary);
-            Cv2.BitwiseAnd(changed, _mask, changed);
-            int area = Cv2.CountNonZero(_mask);
-            LastChangedFraction = area == 0 ? 0 : (double)Cv2.CountNonZero(changed) / area;
+            LastChangedFraction = ChangedFraction(blurred, _previous, _mask);
+            if (LastChangedFraction < options.MinChangedFraction && _reference is not null)
+            {
+                LastChangedFraction = Math.Max(LastChangedFraction, ChangedFraction(blurred, _reference, _mask));
+            }
+
             motion = LastChangedFraction >= options.MinChangedFraction;
         }
+
+        if (first)
+        {
+            _reference?.Dispose();
+            _reference = null;
+        }
+
+        if (options.ReferenceSeconds > 0
+            && (_reference is null || (timestamp - _referenceAt).Duration().TotalSeconds >= options.ReferenceSeconds))
+        {
+            _reference?.Dispose();
+            _reference = blurred.Clone();
+            _referenceAt = timestamp;
+        }
+
         _previous?.Dispose();
         _previous = blurred;
 
@@ -94,11 +118,23 @@ public sealed class MotionGate(MotionGateOptions options) : IDisposable
     {
         _previous?.Dispose();
         _previous = null;
+        _reference?.Dispose();
+        _reference = null;
         _mask?.Dispose();
         _mask = null;
     }
 
     public void Dispose() => Reset();
+
+    private double ChangedFraction(Mat current, Mat other, Mat mask)
+    {
+        using Mat difference = new();
+        Cv2.Absdiff(current, other, difference);
+        using Mat changed = difference.Threshold(options.PixelThreshold, 255, ThresholdTypes.Binary);
+        Cv2.BitwiseAnd(changed, mask, changed);
+        int area = Cv2.CountNonZero(mask);
+        return area == 0 ? 0 : (double)Cv2.CountNonZero(changed) / area;
+    }
 
     private static Mat CreateMask(Size size, IReadOnlyList<Rect> ignore, double scale)
     {

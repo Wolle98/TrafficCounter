@@ -37,7 +37,7 @@ internal static class LiveComparison
         await using TrafficCounterDbContext db = TrafficCounterDatabase.Create(provider);
         var rows = await db.VehiclePassages
             .Where(p => p.Source == DataSource.Counter && p.PassedAt >= start && p.PassedAt <= end)
-            .Select(p => new { p.PassedAt, p.Direction, p.VehicleClass, p.SpeedKmh })
+            .Select(p => new { p.PassedAt, p.Direction, p.VehicleClass, p.SpeedKmh, p.TrailerCount })
             .ToListAsync();
         bool counted = await db.OperatingPeriods.AnyAsync(p =>
             p.Source == DataSource.Counter && p.StartedAt <= start && (p.EndedAt ?? p.LastHeartbeatAt) >= end);
@@ -52,7 +52,7 @@ internal static class LiveComparison
             size = new Size(capture.FrameWidth, capture.FrameHeight);
         }
 
-        List<DetectedPassage> detected = [.. rows.Select(p => new DetectedPassage(p.PassedAt - start, p.Direction, p.VehicleClass ?? VehicleClass.Unknown, p.SpeedKmh))];
+        List<DetectedPassage> detected = [.. rows.Select(p => new DetectedPassage(p.PassedAt - start, p.Direction, p.VehicleClass ?? VehicleClass.Unknown, p.SpeedKmh, p.TrailerCount))];
         Core.Geometry.LineSegment line = site.Line(size);
         return (detected, m => DirectionMapping.ToDirection(line, m));
     }

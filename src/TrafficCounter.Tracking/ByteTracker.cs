@@ -30,6 +30,12 @@ public sealed class ByteTracker(TrackerSettings? settings = null) : ITracker
     /// <summary>Number of lost tracks recovered by stitching since creation (for diagnostics).</summary>
     public int StitchCount { get; private set; }
 
+    /// <summary>Number of detections a standing track did not take because they lay beside it (for diagnostics).</summary>
+    public int StandingGateCount { get; private set; }
+
+    /// <summary>Number of tracks split because they turned around since creation (for diagnostics).</summary>
+    public int ReversalCount { get; private set; }
+
     public TrackingResult Update(
         IReadOnlyList<Detection> detections, DateTimeOffset timestamp, LightingCondition lighting = LightingCondition.Unknown)
     {
@@ -60,18 +66,20 @@ public sealed class ByteTracker(TrackerSettings? settings = null) : ITracker
         float NewTrackFor(Detection d) =>
             IsTwoWheeler(d.Class) && _settings.TwoWheelerNewTrackConfidence is float t ? Math.Min(t, newTrackConfidence) : newTrackConfidence;
 
-        List<Detection> high = [.. detections.Where(d => d.Confidence >= HighFor(d))];
-        List<Detection> low = [.. detections.Where(d => d.Confidence >= _settings.LowConfidence && d.Confidence < HighFor(d))];
+        List<Detection> usable = [.. detections.Where(d => d.Confidence >= _settings.LowConfidence)];
+        List<Detection> high = [.. usable.Where(d => d.Confidence >= HighFor(d))];
+        List<Detection> low = [.. usable.Where(d => d.Confidence < HighFor(d))];
 
         // 1. High detections vs. confirmed tracks (tracked and lost), by IoU with the predicted box.
+        //    A standing track only takes detections on its last box (ADR-0065).
         List<Track> confirmed = [.. _tracks.Where(t => t.IsConfirmed)];
         (List<Detection> highLeft, List<Track> confirmedLeft) =
-            Associate(high, confirmed, _settings.FirstMatchMaxCost, (t, d) => t.Update(d, timestamp));
+            Associate(high, confirmed, _settings.FirstMatchMaxCost, (t, d) => t.Update(d, timestamp), MatchCost);
 
         // 2. Low detections continue tracks that are still being tracked (ByteTrack's key idea).
         List<Track> trackedLeft = [.. confirmedLeft.Where(t => t.State == TrackState.Tracked)];
         (List<Detection> lowLeft, List<Track> unmatchedTracked) =
-            Associate(low, trackedLeft, _settings.SecondMatchMaxCost, (t, d) => t.Update(d, timestamp));
+            Associate(low, trackedLeft, _settings.SecondMatchMaxCost, (t, d) => t.Update(d, timestamp), MatchCost);
 
         foreach (Track track in unmatchedTracked)
         {
@@ -90,6 +98,21 @@ public sealed class ByteTracker(TrackerSettings? settings = null) : ITracker
         }, StitchCost);
         highLeft = [.. leftovers.Where(d => d.Confidence >= HighFor(d))];
 
+        // 3b. A track that turned around was taken over by an oncoming vehicle: the old id ends, the vehicle now
+        //     followed continues under a new one and is counted on its own (ADR-0065).
+        if (_settings.ReversalSplitRatio > 0)
+        {
+            foreach (Track track in _tracks.Where(t => t.IsConfirmed && t.LastSeen == timestamp))
+            {
+                if (track.WayBack(_settings.ReversalEstablishRatio) >= _settings.ReversalSplitRatio)
+                {
+                    removed.Add(track.Id);
+                    track.ContinueAs(_nextId++, timestamp);
+                    ReversalCount++;
+                }
+            }
+        }
+
         // 4. Tentative tracks need a second detection to become confirmed.
         List<Track> tentative = [.. _tracks.Where(t => !t.IsConfirmed)];
         (highLeft, List<Track> tentativeLeft) =
@@ -103,7 +126,7 @@ public sealed class ByteTracker(TrackerSettings? settings = null) : ITracker
         // 5. New tentative tracks from confident, unexplained detections.
         foreach (Detection detection in highLeft.Where(d => d.Confidence >= NewTrackFor(d)))
         {
-            _tracks.Add(new Track(_nextId++, detection, timestamp));
+            _tracks.Add(new Track(_nextId++, detection, timestamp, _settings.StandingRadiusRatio));
         }
 
         // 6. Remove tracks lost for too long; the timeout depends on how fast they were moving.
@@ -118,11 +141,34 @@ public sealed class ByteTracker(TrackerSettings? settings = null) : ITracker
         return new TrackingResult(timestamp, active, removed);
     }
 
+    /// <summary>IoU cost of a match; none for a detection lying beside a standing track.</summary>
+    private double MatchCost(Track track, Detection detection)
+    {
+        double cost = 1 - track.Box.IntersectionOverUnion(detection.Box);
+        if (IsBesideStandingTrack(track, detection))
+        {
+            StandingGateCount += cost <= _settings.FirstMatchMaxCost ? 1 : 0;
+            return double.PositiveInfinity;
+        }
+
+        return cost;
+    }
+
+    /// <summary>
+    /// True if the track has been standing and the detection does not lie on its last box: that is another vehicle
+    /// driving past, which must not take the standing vehicle's track along (ADR-0065).
+    /// </summary>
+    private bool IsBesideStandingTrack(Track track, Detection detection) =>
+        _settings.StandingGateAfter > TimeSpan.Zero
+        && track.LastSeen - track.StandingSince >= _settings.StandingGateAfter
+        && track.LastObservedBox.IntersectionOverUnion(detection.Box) < _settings.StandingMinIoU;
+
     private double StitchCost(Track track, Detection detection)
     {
         // A vehicle that drove out of the image does not come back; a vehicle entering there is a different one.
         // Two-wheelers and four-wheelers are never confused by occlusion, only by the detector on single frames.
-        if (HasLeftImage(track) || IsTwoWheeler(track.Class) != IsTwoWheeler(detection.Class))
+        // A standing vehicle is not found again along a path: it is where it stood.
+        if (HasLeftImage(track) || IsTwoWheeler(track.Class) != IsTwoWheeler(detection.Class) || IsBesideStandingTrack(track, detection))
         {
             return double.PositiveInfinity;
         }

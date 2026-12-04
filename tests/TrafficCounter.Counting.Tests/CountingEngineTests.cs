@@ -406,6 +406,96 @@ public class CountingEngineTests
         Assert.Equal(2, cyclistsSideBySide.Count);
     }
 
+    [Theory]
+    [InlineData(0f, 2)]
+    [InlineData(0.9f, 1)]
+    public void Second_motor_vehicle_track_shortly_after_the_first_is_one_vehicle_wherever_it_crosses(float seconds, int expected)
+    {
+        // A second track 0.6 s behind the first, lower in the image: the light ahead of a car, a part of a van (ADR-0066).
+        CountingEngine engine = new(new CountingSettings(Line, HysteresisPixels: 8, EmitDistancePixels: 10_000, EmitDelaySeconds: 0,
+            DuplicateAnyPositionSeconds: seconds));
+        List<VehiclePassageEvent> events = DriveAll(engine, 40, i =>
+            [Obj(1, 900 - (40 * i), bottomY: 200), Obj(2, 1500 - (40 * i), bottomY: 350, cls: VehicleClass.Van)]);
+
+        Assert.Equal(expected, events.Count);
+    }
+
+    [Fact]
+    public void Votes_of_a_vehicle_standing_beyond_the_line_do_not_change_its_class()
+    {
+        // A tipper crosses the line as a truck, stops 60 px beyond it and is detected as a trailer for 20 s while
+        // it unloads. A track whose vote is trailer is never counted (ADR-0047).
+        CountingEngine engine = CreateEngine();
+        List<VehiclePassageEvent> events = [];
+        for (int i = 0; i < 500; i++)
+        {
+            float x = MathF.Max(440, 900 - (20 * i));
+            VehicleClass seen = x > 440 ? VehicleClass.Truck : VehicleClass.Trailer;
+            events.AddRange(engine.Process(new TrackingResult(T0 + (FrameInterval * i), [Obj(1, x, cls: seen)], [])));
+        }
+
+        events.AddRange(engine.Process(new TrackingResult(T0 + (FrameInterval * 500), [], [1])));
+
+        Assert.Equal(VehicleClass.Truck, Assert.Single(events).Class);
+    }
+
+    [Fact]
+    public void A_second_track_emitted_long_after_its_crossing_is_still_recognised()
+    {
+        // Track 1 crosses, stops 60 px beyond the line and ends 18 s later; only then it is emitted. Track 2, the
+        // vehicle itself, crossed 0.4 s after it and was emitted at once; track 3 passes in between.
+        CountingEngine engine = new(new CountingSettings(Line, HysteresisPixels: 8, EmitDistancePixels: 300, EmitDelaySeconds: 0,
+            DuplicateAnyPositionSeconds: 0.9f));
+        List<VehiclePassageEvent> events = [];
+        for (int i = 0; i <= 450; i++)
+        {
+            List<TrackedObject> active = [];
+            List<int> removed = [];
+            if (i < 450)
+            {
+                active.Add(Obj(1, MathF.Max(440, 600 - (40 * i)), bottomY: 200));
+            }
+            else
+            {
+                removed.Add(1);
+            }
+
+            foreach ((int id, int start) in new[] { (2, 0), (3, 400) })
+            {
+                float x = 1000 - (40 * (i - start));
+                if (i >= start && x >= 0)
+                {
+                    active.Add(Obj(id, x, bottomY: 350));
+                }
+                else if (i >= start && x >= -40)
+                {
+                    removed.Add(id);
+                }
+            }
+
+            events.AddRange(engine.Process(new TrackingResult(T0 + (FrameInterval * i), active, removed)));
+        }
+
+        Assert.Equal([2, 3], events.Select(e => e.TrackId));
+    }
+
+    [Fact]
+    public void The_wider_duplicate_time_leaves_two_wheelers_and_vehicles_a_second_apart_alone()
+    {
+        CountingSettings settings = new(Line, HysteresisPixels: 8, EmitDistancePixels: 10_000, EmitDelaySeconds: 0,
+            DuplicateAnyPositionSeconds: 0.9f);
+        List<VehiclePassageEvent> carBehindCyclist = DriveAll(new CountingEngine(settings), 40, i =>
+            [Obj(1, 900 - (40 * i), bottomY: 200, cls: VehicleClass.Bicycle), Obj(2, 1500 - (40 * i), bottomY: 350)]);
+        List<VehiclePassageEvent> carsOneSecondApart = DriveAll(new CountingEngine(settings), 50, i =>
+            [Obj(1, 900 - (40 * i), bottomY: 200), Obj(2, 1900 - (40 * i), bottomY: 350)]);
+        List<VehiclePassageEvent> oncoming = DriveAll(new CountingEngine(settings), 40, i =>
+            [Obj(1, 900 - (40 * i), bottomY: 200), Obj(2, -300 + (40 * i), bottomY: 350)]);
+
+        Assert.Equal(2, carBehindCyclist.Count);
+        Assert.Equal(2, carsOneSecondApart.Count);
+        Assert.Equal(2, oncoming.Count);
+    }
+
     [Fact]
     public void A_detected_trailer_is_counted_with_its_towing_vehicle_and_never_on_its_own()
     {

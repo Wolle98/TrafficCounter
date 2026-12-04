@@ -42,6 +42,26 @@ public sealed class AnnotationModelTests : IDisposable
     }
 
     [Fact]
+    public void Trailers_are_added_and_removed_on_the_selected_entry_within_limits()
+    {
+        var model = new AnnotationModel(Video);
+        model.Add(At(1));
+
+        model.ChangeTrailers(-1);
+        Assert.Equal(0, new AnnotationModel(Video).Entries[0].Trailers);
+
+        for (int i = 0; i < 5; i++)
+        {
+            model.ChangeTrailers(1);
+        }
+
+        Assert.Equal(AnnotationModel.MaxTrailers, new AnnotationModel(Video).Entries[0].Trailers);
+
+        model.ChangeTrailers(-1);
+        Assert.Equal(AnnotationModel.MaxTrailers - 1, new AnnotationModel(Video).Entries[0].Trailers);
+    }
+
+    [Fact]
     public void Small_vans_are_marked_found_with_the_vans_and_unmarked_by_another_class()
     {
         var model = new AnnotationModel(Video);

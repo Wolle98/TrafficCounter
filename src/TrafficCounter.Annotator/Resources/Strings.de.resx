@@ -55,5 +55,8 @@
   <data name="Enter a speed between 1 and 199 km/h." xml:space="preserve"><value>Geschwindigkeit zwischen 1 und 199 km/h eingeben.</value></data>
   <data name="Folder with videos" xml:space="preserve"><value>Ordner mit Videos</value></data>
   <data name="Keys: &lt;-/-&gt; mark, 0-8 class then speedometer, Num4/Num6 car + speedometer, v speedometer, u undo, Del delete here, n note, space play, , . frame, j l 5 s, J L 1 min, - + speed, q q quit" xml:space="preserve"><value>Tasten: ←/→ markieren, 0-8 Klasse dann Tacho, Num4/Num6 Pkw + Tacho, v Tacho, u rückgängig, Entf hier löschen, n Notiz, Leertaste Wiedergabe, , . Bild, j l 5 s, J L 1 min, - + Tempo, q q beenden</value></data>
-  <data name="Keys: &lt;-/-&gt; count, Num4/Num6 car, 0-8 class, b B next/previous bicycle, v speedometer, u undo, Del delete here, n note, space play, , . frame, j l 5 s, J L 1 min, - + speed, q q quit" xml:space="preserve"><value>Tasten: ←/→ zählen, Num4/Num6 Pkw, 0-8 Klasse, b B nächstes/voriges Fahrrad, v Tacho, u rückgängig, Entf hier löschen, n Notiz, Leertaste Wiedergabe, , . Bild, j l 5 s, J L 1 min, - + Tempo, q q beenden</value></data>
+  <data name="Keys: &lt;-/-&gt; count, Num4/Num6 car, 0-8 class, a A trailer +/-, b B next/previous bicycle, v speedometer, u undo, Del delete here, n note, space play, , . frame, j l 5 s, J L 1 min, - + speed, q q quit" xml:space="preserve"><value>Tasten: ←/→ zählen, Num4/Num6 Pkw, 0-8 Klasse, a A Anhänger +/-, b B nächstes/voriges Fahrrad, v Tacho, u rückgängig, Entf hier löschen, n Notiz, Leertaste Wiedergabe, , . Bild, j l 5 s, J L 1 min, - + Tempo, q q beenden</value></data>
+  <data name="Trailers" xml:space="preserve"><value>Anhänger</value></data>
+  <data name=" + 1 trailer" xml:space="preserve"><value> + 1 Anhänger</value></data>
+  <data name=" + {0} trailers" xml:space="preserve"><value> + {0} Anhänger</value></data>
 </root>

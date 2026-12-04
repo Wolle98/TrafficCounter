@@ -330,7 +330,13 @@ internal sealed class MainWindow : Window
 
     private const string SmallVanName = "Small van";
 
-    private static string EntryName(GroundTruthEntry entry) => entry.SmallVan ? Localizer.T(SmallVanName) : ClassName(entry.Class);
+    private static string EntryName(GroundTruthEntry entry) =>
+        (entry.SmallVan ? Localizer.T(SmallVanName) : ClassName(entry.Class)) + entry.Trailers switch
+        {
+            0 => "",
+            1 => Localizer.T(" + 1 trailer"),
+            int n => Localizer.F(" + {0} trailers", n),
+        };
 
     private void ChangeLanguage()
     {
@@ -601,6 +607,17 @@ internal sealed class MainWindow : Window
         Refresh();
     }
 
+    private void ChangeTrailers(int change)
+    {
+        if (_model?.Selected is null)
+        {
+            return;
+        }
+
+        _model.ChangeTrailers(change);
+        Refresh();
+    }
+
     private void SetClass(VehicleClass vehicleClass, bool smallVan = false)
     {
         if (_model?.Selected is null)
@@ -789,6 +806,12 @@ internal sealed class MainWindow : Window
             case "k":
                 SetClass(VehicleClass.Van, smallVan: true);
                 return;
+            case "a":
+                ChangeTrailers(1);
+                return;
+            case "A":
+                ChangeTrailers(-1);
+                return;
             case "t":
                 FindVan(forward: true);
                 return;
@@ -898,7 +921,7 @@ internal sealed class MainWindow : Window
 
         lines.Add(Localizer.T(SpeedMode
             ? "Keys: <-/-> mark, 0-8 class then speedometer, Num4/Num6 car + speedometer, v speedometer, u undo, Del delete here, n note, space play, , . frame, j l 5 s, J L 1 min, - + speed, q q quit"
-            : "Keys: <-/-> count, Num4/Num6 car, 0-8 class, b B next/previous bicycle, v speedometer, u undo, Del delete here, n note, space play, , . frame, j l 5 s, J L 1 min, - + speed, q q quit"));
+            : "Keys: <-/-> count, Num4/Num6 car, 0-8 class, a A trailer +/-, b B next/previous bicycle, v speedometer, u undo, Del delete here, n note, space play, , . frame, j l 5 s, J L 1 min, - + speed, q q quit"));
         _status.Text = string.Join(Environment.NewLine, lines);
     }
 
@@ -1006,6 +1029,10 @@ internal sealed class MainWindow : Window
         Add(Localizer.T("Speeds"),
             entries.Count(e => e.SpeedKmh is not null && e.Motion == ImageMotion.RightToLeft).ToString(CultureInfo.InvariantCulture),
             entries.Count(e => e.SpeedKmh is not null && e.Motion == ImageMotion.LeftToRight).ToString(CultureInfo.InvariantCulture),
+            null, bold: false);
+        Add(Localizer.T("Trailers"),
+            entries.Where(e => e.Motion == ImageMotion.RightToLeft).Sum(e => e.Trailers).ToString(CultureInfo.InvariantCulture),
+            entries.Where(e => e.Motion == ImageMotion.LeftToRight).Sum(e => e.Trailers).ToString(CultureInfo.InvariantCulture),
             null, bold: false);
     }
 

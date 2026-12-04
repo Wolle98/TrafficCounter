@@ -35,6 +35,12 @@ namespace TrafficCounter.Counting;
 /// lane cannot be that close: at 30 km/h, 0.4 s are 3.3 m. Two-wheelers are exempt, they ride side by side.
 /// </param>
 /// <param name="DuplicateLineTolerance">Difference in position along the line (0..1) that still counts as one lane.</param>
+/// <param name="DuplicateAnyPositionSeconds">
+/// A passage of a motor vehicle crossing within this time of another one in the same direction is the same vehicle,
+/// wherever the two boxes cross the line: the second track sits on a part of the vehicle or on the light ahead of
+/// it, and its box says little about the lane (ADR-0066). The road has one lane per direction, and motor vehicles
+/// do not follow each other that closely. Two-wheelers are exempt. 0 switches this off.
+/// </param>
 /// <param name="StandingSeconds">
 /// A track that stayed this long within <paramref name="StandingRadiusRatio"/> of one point was standing; when it moves
 /// off, its class votes, first position and speed samples start over (ADR-0052). Otherwise a vehicle driving past a
@@ -53,6 +59,23 @@ namespace TrafficCounter.Counting;
 /// A track that ends shortly after crossing is only counted if it got at least this far beyond the line; it keeps
 /// machines rolling a little over the line at a building site from being counted. 0: any crossing counts.
 /// </param>
+/// <param name="LateStartPixels">
+/// A track first seen at most this far beyond the line and driving away from it from its first frames has crossed
+/// the line unseen: at night and in rain a fast vehicle is sometimes detected only when it is already past the line.
+/// It is counted with the crossing time extrapolated back to the line (ADR-0065). 0: off.
+/// </param>
+/// <param name="LateStartMinSpeedRatio">
+/// Speed away from the line such a track must have from the start, in box heights per second: a vehicle pulling out
+/// of a parking place or moving off after a stop starts slowly and has not crossed.
+/// </param>
+/// <param name="LateStartSeconds">How long the track is watched before this is decided.</param>
+/// <param name="LateStartDuplicateSeconds">
+/// A passage counted from a late start and another passage in the same direction within this time are one vehicle:
+/// its track broke off behind the line, or a part of it or the headlight cone ahead of it got a track of its own.
+/// Unlike <paramref name="DuplicateSeconds"/> this holds for every lane and class, because such a box says little
+/// about the lane. Two vehicles cannot follow each other that closely; a cyclist beside a car can, and one of the
+/// two is then lost if the other was a late start.
+/// </param>
 public sealed record CountingSettings(
     LineSegment Line,
     float HysteresisPixels = 8f,
@@ -67,7 +90,12 @@ public sealed record CountingSettings(
     float StandingSeconds = 2f,
     float StandingRadiusRatio = 0.25f,
     float MinEndBeyondPixels = 0f,
-    bool WeighVotesByWidth = true);
+    bool WeighVotesByWidth = true,
+    float LateStartPixels = 0f,
+    float LateStartMinSpeedRatio = 2f,
+    float LateStartSeconds = 0.3f,
+    float LateStartDuplicateSeconds = 0.5f,
+    float DuplicateAnyPositionSeconds = 0f);
 
 /// <summary>
 /// One position of a track for the speed estimate: the box of a processed frame near the counting line.

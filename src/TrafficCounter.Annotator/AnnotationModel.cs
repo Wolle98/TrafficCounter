@@ -62,6 +62,16 @@ internal sealed class AnnotationModel
     public void SetClass(VehicleClass vehicleClass, bool smallVan = false) =>
         ReplaceSelected(e => e with { Class = vehicleClass, SmallVan = smallVan && vehicleClass == VehicleClass.Van });
 
+    /// <summary>Most trailers one entry can carry.</summary>
+    public const int MaxTrailers = 3;
+
+    /// <summary>
+    /// Adds (or with a negative <paramref name="change"/> removes) a trailer on the selected entry (keys a/A, ADR-0064),
+    /// within 0 to <see cref="MaxTrailers"/>.
+    /// </summary>
+    public void ChangeTrailers(int change) =>
+        ReplaceSelected(e => e with { Trailers = Math.Clamp(e.Trailers + change, 0, MaxTrailers) });
+
     public void SetNote(string? note) => ReplaceSelected(e => e with { Note = string.IsNullOrWhiteSpace(note) ? null : note });
 
     /// <summary>Speedometer reading of the selected entry; null removes it. Values outside (0, 200) are refused.</summary>

@@ -1,6 +1,6 @@
 # ADR-0052: Standing vehicles start over, a stop gives no speed
 
-- **Status:** accepted
+- **Status:** accepted, extended by [ADR-0067](0067-motion-gate-sees-slow-vehicles.md) (no votes at rest)
 - **Date:** 2026-10-28
 - **Stage:** 3
 - **Extends:** [ADR-0015](0015-speed-measurement.md) (speed measurement) and [ADR-0020](0020-local-traffic-situation.md) (local traffic situation)

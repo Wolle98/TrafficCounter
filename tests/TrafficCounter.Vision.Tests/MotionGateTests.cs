@@ -45,7 +45,34 @@ public class MotionGateTests
         Assert.True(gate.ShouldDetect(at100, At(0.2), []));
         Assert.True(gate.ShouldDetect(at140, At(0.3), []));
         Assert.True(gate.ShouldDetect(at140, At(0.8), []));   // stopped, but within the hold time
-        Assert.False(gate.ShouldDetect(at140, At(1.6), []));  // parked
+        Assert.True(gate.ShouldDetect(at140, At(1.2), []));   // the frame a second back still shows the empty street
+        Assert.False(gate.ShouldDetect(at140, At(2.9), []));  // parked
+    }
+
+    [Theory]
+    [InlineData(1.0, true)]
+    [InlineData(0.0, false)]
+    public void Vehicle_creeping_along_is_seen_against_the_frame_a_second_back(double referenceSeconds, bool expected)
+    {
+        // 1 px per frame at 15 frames per second: next to nothing from frame to frame at the analysis width,
+        // 15 px within a second (ADR-0067).
+        MotionGateOptions options = Options();
+        options.ReferenceSeconds = referenceSeconds;
+        using var gate = new MotionGate(options);
+        using (Mat start = Band(100))
+        {
+            gate.ShouldDetect(start, At(0), []);
+        }
+
+        bool seen = false;
+        for (int i = 1; i <= 60; i++)
+        {
+            using Mat band = Band(100 + i);
+            bool run = gate.ShouldDetect(band, At(i / 15.0), []);
+            seen |= run && i / 15.0 < 3.9;
+        }
+
+        Assert.Equal(expected, seen);
     }
 
     [Fact]

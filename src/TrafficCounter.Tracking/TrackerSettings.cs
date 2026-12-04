@@ -73,4 +73,29 @@ public sealed record TrackerSettings
 
     /// <summary>Speed (box heights per second) below which a track counts as slow for the lost timeout.</summary>
     public double SlowSpeed { get; init; } = 1.0;
+
+    /// <summary>
+    /// A track that has stood this long on one point only takes detections lying on its last box
+    /// (<see cref="StandingMinIoU"/>), so a vehicle driving past cannot take the track of a parked or waiting vehicle
+    /// along (ADR-0065). A standing vehicle that moves off shifts its box only a little from frame to frame and keeps
+    /// its track (ADR-0069). Zero: off.
+    /// </summary>
+    public TimeSpan StandingGateAfter { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>Radius in box heights within which the observed box centre must stay to count as standing.</summary>
+    public float StandingRadiusRatio { get; init; } = 0.25f;
+
+    /// <summary>Minimum IoU between a detection and the last box of a standing track to count as that vehicle.</summary>
+    public double StandingMinIoU { get; init; } = 0.5;
+
+    /// <summary>
+    /// A track that travelled at least <see cref="ReversalEstablishRatio"/> box widths in one direction and then
+    /// comes back by this many box widths has been taken over by an oncoming vehicle: no vehicle turns around within
+    /// a few frames. The track ends there and the part after the turn continues under a new id, so it is counted as
+    /// a vehicle of its own (ADR-0065). Zero: off.
+    /// </summary>
+    public double ReversalSplitRatio { get; init; } = 0.75;
+
+    /// <summary>Box widths a track must travel in one direction before a way back counts as a reversal.</summary>
+    public double ReversalEstablishRatio { get; init; } = 1.0;
 }

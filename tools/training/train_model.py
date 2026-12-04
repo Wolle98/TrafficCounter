@@ -6,8 +6,16 @@ recording ran (recordings with a .gt.csv whose tags contain --test-tag, default 
 regression on those recordings stays a fair test. All views of one sample go to the same split.
 
     .venv\Scripts\python train_model.py [--name tc-v1] [--base yolo11s.pt] [--epochs 100] [--batch 16]
-                                        [--imgsz 640] [--val-share 0.15] [--test-tag nc400] [--pixel-patches 0.5]
+                                        [--imgsz 640] [--val-share 0.15] [--test-tag nc400]
+                                        [--train-recordings 20261111-173000,...] [--lighting Night,Dusk]
+                                        [--repeat Night=3,Dusk=3] [--pixel-patches 0.5]
                                         [--motion-blur 0.3] [--noise 0.3] [--dry-run]
+
+--train-recordings takes hand-counted recordings out of the test set, so the samples cut from them are trained on;
+the regression on these recordings is then no independent test any more. --lighting keeps only the images taken in
+the given lighting (Day, Dusk, Night from sample.json) for a model of its own for that lighting. --repeat puts the
+training images of a lighting into the dataset several times, so that it weighs more in a joint model; the
+validation images stay single.
 
 Writes datasets/training/<name> (images, labels, data.yaml), the run to models/runs/<name> and the exported model
 to models/<name>-640x192.onnx, all in the private repository.
@@ -26,17 +34,23 @@ from labelstudio_common import CLASSES, private_root
 from labelstudio_to_yolo import yolo_lines
 
 
-def test_windows(root: Path, tag: str) -> list[tuple[str, datetime, datetime]]:
-    """Start and end of the hand-counted recordings used as test set."""
+def test_windows(root: Path, tag: str, released: set[str] = frozenset()) -> list[tuple[str, datetime, datetime]]:
+    """Start and end of the hand-counted recordings used as test set, without the released ones."""
     windows = []
+    found = set()
     for gt in sorted((root / "recordings").glob("*.gt.csv")):
         meta = gt.with_name(gt.name.removesuffix(".gt.csv") + ".json")
         if not meta.exists():
             continue
         info = json.loads(meta.read_text(encoding="utf-8-sig"))
         if tag in (info.get("Tags") or []) and info.get("Started") and info.get("Ended"):
-            windows.append((meta.name.removesuffix(".mp4.json"), datetime.fromisoformat(info["Started"]),
-                            datetime.fromisoformat(info["Ended"])))
+            name = meta.name.removesuffix(".mp4.json")
+            if name in released:
+                found.add(name)
+                continue
+            windows.append((name, datetime.fromisoformat(info["Started"]), datetime.fromisoformat(info["Ended"])))
+    if released - found:
+        raise SystemExit(f"--train-recordings: no hand-counted recording tagged {tag}: {', '.join(sorted(released - found))}")
     return windows
 
 
@@ -73,9 +87,12 @@ def split_of(sample: str, val_share: float) -> str:
     return "val" if h < val_share else "train"
 
 
-def build_dataset(root: Path, out: Path, val_share: float, tag: str) -> dict:
-    windows = test_windows(root, tag)
-    counts = {"train": 0, "val": 0, "test-excluded": 0, "missing": 0}
+def build_dataset(root: Path, out: Path, val_share: float, tag: str, released: set[str] = frozenset(),
+                  lighting: set[str] = frozenset(), repeat: dict[str, int] | None = None) -> dict:
+    windows = test_windows(root, tag, released)
+    repeat = repeat or {}
+    counts = {"train": 0, "val": 0, "test-excluded": 0, "other-lighting": 0, "missing": 0}
+    by_lighting = {"train": {}, "val": {}}
     boxes = {c: 0 for c in CLASSES}
     if out.exists():
         shutil.rmtree(out)
@@ -89,26 +106,37 @@ def build_dataset(root: Path, out: Path, val_share: float, tag: str) -> dict:
         if not image.exists() or not meta.exists():
             counts["missing"] += 1
             continue
-        time = datetime.fromisoformat(json.loads(meta.read_text(encoding="utf-8-sig"))["Time"])
+        info = json.loads(meta.read_text(encoding="utf-8-sig"))
+        time = datetime.fromisoformat(info["Time"])
         if any(start <= time <= end for _, start, end in windows):
             counts["test-excluded"] += 1
             continue
+        light = info.get("Lighting") or "Unknown"
+        if lighting and light not in lighting:
+            counts["other-lighting"] += 1
+            continue
         split = split_of(data["sample"], val_share)
-        stem = f"{data['sample'].replace('/', '_')}_{data['view']}"
         lines = yolo_lines(annotation)
-        try:
-            os.link(image, out / "images" / split / f"{stem}.jpg")
-        except OSError:
-            shutil.copyfile(image, out / "images" / split / f"{stem}.jpg")
-        (out / "labels" / split / f"{stem}.txt").write_text("".join(line + "\n" for line in lines), encoding="utf-8")
-        counts[split] += 1
+        copies = repeat.get(light, 1) if split == "train" else 1
+        for copy in range(copies):
+            stem = f"{data['sample'].replace('/', '_')}_{data['view']}" + (f"_r{copy + 1}" if copy else "")
+            try:
+                os.link(image, out / "images" / split / f"{stem}.jpg")
+            except OSError:
+                shutil.copyfile(image, out / "images" / split / f"{stem}.jpg")
+            (out / "labels" / split / f"{stem}.txt").write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+        counts[split] += copies
+        by_lighting[split][light] = by_lighting[split].get(light, 0) + copies
         for line in lines:
-            boxes[CLASSES[int(line.split()[0])]] += 1
+            boxes[CLASSES[int(line.split()[0])]] += copies
     (out / "data.yaml").write_text(
         f"path: {out.as_posix()}\ntrain: images/train\nval: images/val\nnames:\n"
         + "".join(f"  {i}: {name}\n" for i, name in enumerate(CLASSES)), encoding="utf-8")
     print(f"test recordings left out ({tag}): {', '.join(w[0] for w in windows) or 'none'}")
+    if released:
+        print(f"recordings released for training: {', '.join(sorted(released))}")
     print(f"images: {counts}")
+    print(f"lighting: {by_lighting}")
     print(f"boxes: {boxes}")
     return counts
 
@@ -122,6 +150,10 @@ def main() -> None:
     parser.add_argument("--imgsz", type=int, default=640)
     parser.add_argument("--val-share", type=float, default=0.15)
     parser.add_argument("--test-tag", default="nc400", help="recordings with this tag are the test set")
+    parser.add_argument("--train-recordings", default="",
+                        help="comma-separated hand-counted recordings taken out of the test set (e.g. 20261111-173000)")
+    parser.add_argument("--lighting", default="", help="comma-separated lighting to keep (Day, Dusk, Night); default all")
+    parser.add_argument("--repeat", default="", help="training images of a lighting several times, e.g. Night=3,Dusk=3")
     parser.add_argument("--pixel-patches", type=float, default=0.0,
                         help="probability of random pixelation patches per training image (pixel_patches.py)")
     parser.add_argument("--motion-blur", type=float, default=0.0,
@@ -133,7 +165,10 @@ def main() -> None:
 
     root = private_root()
     dataset = root / "datasets" / "training" / args.name
-    build_dataset(root, dataset, args.val_share, args.test_tag)
+    released = {name.strip() for name in args.train_recordings.split(",") if name.strip()}
+    lighting = {name.strip() for name in args.lighting.split(",") if name.strip()}
+    repeat = {key.strip(): int(value) for key, value in (item.split("=") for item in args.repeat.split(",") if item.strip())}
+    build_dataset(root, dataset, args.val_share, args.test_tag, released, lighting, repeat)
     if args.dry_run:
         return
 

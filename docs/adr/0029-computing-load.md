@@ -1,6 +1,6 @@
 # ADR-0029: Adjustable computing load for weaker hardware
 
-- **Status:** accepted
+- **Status:** accepted, motion gate extended by [ADR-0067](0067-motion-gate-sees-slow-vehicles.md) (second comparison frame)
 - **Date:** 2026-09-30
 - **Stage:** 1
 

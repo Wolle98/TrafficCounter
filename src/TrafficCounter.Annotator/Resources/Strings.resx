@@ -55,5 +55,8 @@
   <data name="Enter a speed between 1 and 199 km/h." xml:space="preserve"><value>Enter a speed between 1 and 199 km/h.</value></data>
   <data name="Folder with videos" xml:space="preserve"><value>Folder with videos</value></data>
   <data name="Keys: &lt;-/-&gt; mark, 0-8 class then speedometer, Num4/Num6 car + speedometer, v speedometer, u undo, Del delete here, n note, space play, , . frame, j l 5 s, J L 1 min, - + speed, q q quit" xml:space="preserve"><value>Keys: &lt;-/-&gt; mark, 0-8 class then speedometer, Num4/Num6 car + speedometer, v speedometer, u undo, Del delete here, n note, space play, , . frame, j l 5 s, J L 1 min, - + speed, q q quit</value></data>
-  <data name="Keys: &lt;-/-&gt; count, Num4/Num6 car, 0-8 class, b B next/previous bicycle, v speedometer, u undo, Del delete here, n note, space play, , . frame, j l 5 s, J L 1 min, - + speed, q q quit" xml:space="preserve"><value>Keys: &lt;-/-&gt; count, Num4/Num6 car, 0-8 class, b B next/previous bicycle, v speedometer, u undo, Del delete here, n note, space play, , . frame, j l 5 s, J L 1 min, - + speed, q q quit</value></data>
+  <data name="Keys: &lt;-/-&gt; count, Num4/Num6 car, 0-8 class, a A trailer +/-, b B next/previous bicycle, v speedometer, u undo, Del delete here, n note, space play, , . frame, j l 5 s, J L 1 min, - + speed, q q quit" xml:space="preserve"><value>Keys: &lt;-/-&gt; count, Num4/Num6 car, 0-8 class, a A trailer +/-, b B next/previous bicycle, v speedometer, u undo, Del delete here, n note, space play, , . frame, j l 5 s, J L 1 min, - + speed, q q quit</value></data>
+  <data name="Trailers" xml:space="preserve"><value>Trailers</value></data>
+  <data name=" + 1 trailer" xml:space="preserve"><value> + 1 trailer</value></data>
+  <data name=" + {0} trailers" xml:space="preserve"><value> + {0} trailers</value></data>
 </root>

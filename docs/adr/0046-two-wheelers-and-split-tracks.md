@@ -1,6 +1,6 @@
 # ADR-0046: Two-wheelers are never trailers; one vehicle split into two tracks is counted once
 
-- **Status:** accepted
+- **Status:** accepted, extended by [ADR-0066](0066-second-tracks-of-one-motor-vehicle.md) (wider time at any position along the line)
 - **Date:** 2026-10-25
 - **Stage:** 1
 - **Extends:** [ADR-0013](0013-vehicle-classes.md) (trailers), [ADR-0009](0009-counting-line.md) (counting line)

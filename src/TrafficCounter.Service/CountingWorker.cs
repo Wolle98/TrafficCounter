@@ -697,7 +697,15 @@ internal sealed partial class CountingWorker(
         {
             LogSpeedDiscarded(passage.TrackId, passage.PassedAt, deviating);
         }
+
+        if (track is { LateStart: true })
+        {
+            LogLateStart(passage.TrackId, passage.PassedAt, MathF.Abs(track.FirstDistance));
+        }
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Track {TrackId} at {PassedAt:HH:mm:ss.fff} counted from a start {Pixels:0} px beyond the line (late start, ADR-0065)")]
+    private partial void LogLateStart(int trackId, DateTimeOffset passedAt, float pixels);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Speed of track {TrackId} at {PassedAt:HH:mm:ss.fff} discarded: the source delivered {Ratio:0.00} times its normal frame rate while it was in the zone (stalled stream, ADR-0063)")]
     private partial void LogSpeedDiscarded(int trackId, DateTimeOffset passedAt, float ratio);

@@ -188,8 +188,16 @@ public sealed class SiteOptions
     public float? SlowEScooterMaxKmh { get; set; } = 8;
 
     /// <summary>
-    /// True if the passage is a pram, a walker or a pedestrian taken for a motorcycle or an e-scooter (see
-    /// <see cref="SidewalkMotorcycleMaxKmh"/>, <see cref="SlowEScooterMaxKmh"/>).
+    /// Bicycles slower than this are not counted: the detector takes a pedestrian with a pram, a walker or a parcel
+    /// for a bicycle now and then, at 3–6 km/h, while the slowest cyclists of the reference videos ride at 6 km/h and
+    /// nearly all at 10 km/h or more. A pushed bicycle is not counted either. Needs the speed scale. Null: off
+    /// (ADR-0068).
+    /// </summary>
+    public float? SlowBicycleMaxKmh { get; set; } = 5.5f;
+
+    /// <summary>
+    /// True if the passage is a pram, a walker or a pedestrian taken for a motorcycle, an e-scooter or a bicycle (see
+    /// <see cref="SidewalkMotorcycleMaxKmh"/>, <see cref="SlowEScooterMaxKmh"/>, <see cref="SlowBicycleMaxKmh"/>).
     /// </summary>
     public bool IsPseudoVehicle(VehicleClass vehicleClass, float? speedKmh, float linePosition) => vehicleClass switch
     {
@@ -197,6 +205,7 @@ public sealed class SiteOptions
             && FarKerb is float far && NearKerb is float near
             && (linePosition < Math.Min(far, near) || linePosition > Math.Max(far, near)),
         VehicleClass.EScooter => SlowEScooterMaxKmh is float limit && speedKmh is float speed && speed < limit,
+        VehicleClass.Bicycle => SlowBicycleMaxKmh is float limit && speedKmh is float speed && speed < limit,
         _ => false,
     };
 
@@ -234,6 +243,18 @@ public sealed class SiteOptions
     /// (machines rolling a little over the line); 0 counts any crossing.
     /// </summary>
     public float MinEndBeyondFraction { get; set; }
+
+    /// <summary>
+    /// A track first seen at most this far beyond the line, as a fraction of the image width, and driving away from
+    /// it from its first frames is counted: the vehicle crossed before it was detected (ADR-0065). 0 switches this off.
+    /// </summary>
+    public float LateStartFraction { get; set; } = 0.08f;
+
+    /// <summary>
+    /// Two motor-vehicle passages in the same direction within this many seconds are one vehicle, wherever they
+    /// cross the line (ADR-0066). 0 switches this off.
+    /// </summary>
+    public float DuplicateSeconds { get; set; } = 0.9f;
 
     /// <summary>Decides the class with votes weighted by box width (cut-off boxes at the edge count less, ADR-0052).</summary>
     public bool WeighVotesByWidth { get; set; } = true;
@@ -387,6 +408,8 @@ public sealed class SiteOptions
         StandingSeconds: StandingResetSeconds,
         MinEndBeyondPixels: MinEndBeyondFraction * frame.Width,
         WeighVotesByWidth: WeighVotesByWidth,
+        LateStartPixels: LateStartFraction * frame.Width,
+        DuplicateAnyPositionSeconds: DuplicateSeconds,
         Speed: FarKerbMetersPerImageWidth is float far && NearKerbMetersPerImageWidth is float near
             && FarKerb is float farKerb && NearKerb is float nearKerb
             ? new SpeedSettings(

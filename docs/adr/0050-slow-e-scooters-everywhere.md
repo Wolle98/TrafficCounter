@@ -1,6 +1,6 @@
 # ADR-0050: E-scooters at walking pace are not counted on the road either
 
-- **Status:** accepted
+- **Status:** accepted, extended by [ADR-0068](0068-bicycles-at-walking-pace.md) (bicycles at walking pace)
 - **Date:** 2026-10-27
 - **Stage:** 3
 - **Extends:** [ADR-0048](0048-slow-e-scooters-on-the-sidewalk.md) (e-scooters at walking pace on the sidewalk are not counted)

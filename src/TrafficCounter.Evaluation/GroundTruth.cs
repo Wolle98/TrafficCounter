@@ -22,17 +22,21 @@ public enum ImageMotion
 /// A small van (high-roof estate such as Opel Combo or VW Caddy, ADR-0055): class Van, but counted as a car it is
 /// no error, since many of them are built as cars too. In the file the class is "SmallVan".
 /// </param>
+/// <param name="Trailers">
+/// Trailers towed by the vehicle (ADR-0064). A combination is one entry, marked when the towing vehicle crosses.
+/// </param>
 public sealed record GroundTruthEntry(
-    TimeSpan Offset, ImageMotion Motion, VehicleClass? Class = null, string? Note = null, float? SpeedKmh = null, bool SmallVan = false);
+    TimeSpan Offset, ImageMotion Motion, VehicleClass? Class = null, string? Note = null, float? SpeedKmh = null, bool SmallVan = false,
+    int Trailers = 0);
 
 /// <summary>
-/// Ground truth file "&lt;video&gt;.gt.csv": <c>offset_s;motion;class;note;speed_kmh</c>, one line per passage; the
-/// speed column is optional. Test drives with known speed alone go to "&lt;video&gt;.speed.csv" in the same format: they
+/// Ground truth file "&lt;video&gt;.gt.csv": <c>offset_s;motion;class;note;speed_kmh;trailers</c>, one line per passage;
+/// the speed and trailer columns are optional (older files end after the speed). Test drives with known speed alone go to "&lt;video&gt;.speed.csv" in the same format: they
 /// are not a complete count and must not enter the counting accuracy.
 /// </summary>
 public static class GroundTruthFile
 {
-    private const string Header = "offset_s;motion;class;note;speed_kmh";
+    private const string Header = "offset_s;motion;class;note;speed_kmh;trailers";
 
     /// <summary>Class column of a <see cref="GroundTruthEntry.SmallVan"/>.</summary>
     public const string SmallVanClass = "SmallVan";
@@ -53,7 +57,7 @@ public static class GroundTruthFile
                 string note = entry.Note?.Replace(';', ',').ReplaceLineEndings(" ") ?? "";
                 writer.WriteLine(string.Create(
                     CultureInfo.InvariantCulture,
-                    $"{entry.Offset.TotalSeconds:0.000};{entry.Motion};{(entry.SmallVan && entry.Class == VehicleClass.Van ? SmallVanClass : entry.Class?.ToString() ?? "")};{note};{entry.SpeedKmh?.ToString("0.#", CultureInfo.InvariantCulture) ?? ""}"));
+                    $"{entry.Offset.TotalSeconds:0.000};{entry.Motion};{(entry.SmallVan && entry.Class == VehicleClass.Van ? SmallVanClass : entry.Class?.ToString() ?? "")};{note};{entry.SpeedKmh?.ToString("0.#", CultureInfo.InvariantCulture) ?? ""};{(entry.Trailers > 0 ? entry.Trailers : "")}"));
             }
         }
 
@@ -85,7 +89,8 @@ public static class GroundTruthFile
                 : parts.Length > 2 && Enum.TryParse(parts[2], out VehicleClass parsed) ? parsed : null;
             string? note = parts.Length > 3 && parts[3].Length > 0 ? parts[3] : null;
             float? speed = parts.Length > 4 && float.TryParse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture, out float kmh) ? kmh : null;
-            entries.Add(new GroundTruthEntry(TimeSpan.FromSeconds(seconds), motion, vehicleClass, note, speed, smallVan));
+            int trailers = parts.Length > 5 && int.TryParse(parts[5], NumberStyles.None, CultureInfo.InvariantCulture, out int n) ? n : 0;
+            entries.Add(new GroundTruthEntry(TimeSpan.FromSeconds(seconds), motion, vehicleClass, note, speed, smallVan, trailers));
         }
 
         return entries;

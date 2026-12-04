@@ -72,7 +72,7 @@ A vertical reference line is shown in the middle of the image; `--line 0.45` mov
 All keys work as well:
 
 - When a vehicle's **front wheel** crosses the line: **left arrow** (moving left) or **right arrow** (moving right).
-- Directly afterwards the class (a mark without class is not saved): `1` car, `2` van, `3` truck, `4` bus, `5` motorcycle/scooter, `6` bicycle, `7` agricultural (tractor, with trailers as *one* vehicle), `8` e-scooter, `0` unknown, with the digit keys above the letters; `k` marks a small van (high-roof estate such as Opel Combo or VW Caddy, ADR-0055), which the evaluation also accepts as a car. On the number pad only `Num4`/`Num6` count (a car); the other number pad keys do nothing, so grazing one after `Num4`/`Num6` cannot change the class. A combination gets exactly one key press, when the towing vehicle crosses the line.
+- Directly afterwards the class (a mark without class is not saved): `1` car, `2` van, `3` truck, `4` bus, `5` motorcycle/scooter, `6` bicycle, `7` agricultural (tractor, with trailers as *one* vehicle), `8` e-scooter, `0` unknown, with the digit keys above the letters; `k` marks a small van (high-roof estate such as Opel Combo or VW Caddy, ADR-0055), which the evaluation also accepts as a car. On the number pad only `Num4`/`Num6` count (a car); the other number pad keys do nothing, so grazing one after `Num4`/`Num6` cannot change the class. A combination gets exactly one key press, when the towing vehicle crosses the line. Then `a` adds a trailer to it (`A` removes one, up to 3), also on a tractor or truck (ADR-0064). A video enters the trailer check of the regression once it has one trailer mark, so mark all trailers of a video, also when going through an older count again.
 - `n` adds a note, for example "occluded" or "footpath". It is typed directly in the video window (Enter saves, Esc cancels); the video pauses meanwhile. `u` undoes the last entry, `Del` deletes the entry closest to the current position (at most 1 s away). If a counting key is held down too long, Windows repeats it; duplicate entries on the same frame are ignored.
 - **Reviewing older counts:** before the e-scooter class existed (2026-10-16), e-scooters were counted as bicycles. `b` jumps to the next bicycle entry (`B` to the previous one), 2 s before it at normal speed, and selects it; `8` then turns it into an e-scooter, `6` or another `b` leaves it as it is. In the same way `t` (`T` backwards) jumps to the next van entry, to sort vans into small (`k`) and large (`2`) ones.
 - `v` gives the selected entry a known speed (speedometer reading of a test drive, section 7).
@@ -83,7 +83,7 @@ All keys work as well:
 
 Tip: in dense traffic, work at half speed (`-`).
 
-After every change `<video>.gt.csv` is written. The format is `offset_s;motion;class;note;speed_kmh`, with the time in seconds since the first frame; the speed column is optional and empty for ordinary traffic. An existing file is continued at the next opening.
+After every change `<video>.gt.csv` is written. The format is `offset_s;motion;class;note;speed_kmh;trailers`, with the time in seconds since the first frame; the speed column is optional and empty for ordinary traffic, the trailer column is empty without a trailer (older files end after the speed). An existing file is continued at the next opening.
 
 ### Taking it over into the database
 

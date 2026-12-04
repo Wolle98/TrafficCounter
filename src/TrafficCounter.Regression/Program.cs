@@ -34,6 +34,8 @@ if (args is ["-h" or "--help", ..])
                                     [--resize linear|area] [--provider TensorRT|Cuda --nvidia-libs <dir;dir>]
                                     [--standing-reset 2] [--min-end-beyond 0] [--weigh-votes none|width]
                                     [--two-wheeler-confidence 0.3/0.35|off]
+                                    [--standing-gate 2] [--standing-min-iou 0.5] [--split-reversal 0.75] [--late-start 0.08]
+                                    [--duplicate-seconds 0.9] [--motion-reference 1]
           (load settings as in the service, ADR-0029; the run also reports the computing load)
           TrafficCounter.Regression --video <video.mp4> --trace <mm:ss-mm:ss> [--config ...] [--model ...]
           TrafficCounter.Regression --live true [--database SqlServer|PostgreSql] [--video ...] [--recordings ...]
@@ -76,6 +78,11 @@ if (options.TryGetValue("max-fps", out string? maxFps))
 }
 
 processing.MotionGate.Enabled = options.GetValueOrDefault("motion-gate") is "on" or "true";
+if (options.TryGetValue("motion-reference", out string? motionReference))
+{
+    // Age in seconds of the second frame the motion gate compares with (ADR-0067), e.g. 1; 0: previous frame only.
+    processing.MotionGate.ReferenceSeconds = double.Parse(motionReference, CultureInfo.InvariantCulture);
+}
 
 TrackerSettings trackerSettings = new();
 if (options.TryGetValue("new-track-confidence", out string? newTrack))
@@ -94,6 +101,23 @@ if (options.TryGetValue("two-wheeler-confidence", out string? twoWheeler))
             TwoWheelerHighConfidence = float.Parse(parts[0], CultureInfo.InvariantCulture),
             TwoWheelerNewTrackConfidence = float.Parse(parts[^1], CultureInfo.InvariantCulture),
         };
+}
+
+if (options.TryGetValue("standing-gate", out string? standingGate))
+{
+    // Seconds a track must stand before it only takes detections on its last box (ADR-0065), e.g. 2; 0: off.
+    trackerSettings = trackerSettings with { StandingGateAfter = TimeSpan.FromSeconds(double.Parse(standingGate, CultureInfo.InvariantCulture)) };
+}
+
+if (options.TryGetValue("standing-min-iou", out string? standingIoU))
+{
+    trackerSettings = trackerSettings with { StandingMinIoU = double.Parse(standingIoU, CultureInfo.InvariantCulture) };
+}
+
+if (options.TryGetValue("split-reversal", out string? splitReversal))
+{
+    // Box widths a track must come back after travelling one way to be split (ADR-0065), e.g. 0.75; 0: off.
+    trackerSettings = trackerSettings with { ReversalSplitRatio = double.Parse(splitReversal, CultureInfo.InvariantCulture) };
 }
 
 if (options.GetValueOrDefault("dusk-thresholds") is { } duskThresholds)
@@ -258,11 +282,8 @@ if (options.TryGetValue("trace", out string? traceRange))
     string video = options.GetValueOrDefault("video") ?? throw new ArgumentException("--trace needs --video <video.mp4>.");
     using (detector)
     {
-        string snapshot = video + ".site.json";
-        SiteOptions traceSite = File.Exists(snapshot) ? SiteConfigurationFile.Read(snapshot) : site;
-        traceSite.Camera = cameraOverride ?? traceSite.Camera;
-        (_, (float Top, float Bottom)? traceBand) = ReadMetadata(video);
-        Trace(video, traceBand is { } tb ? traceSite.ForCrop(tb.Top, tb.Bottom) : traceSite, detector, traceRange, trackerSettings, processing);
+        // The same site settings as the counting run, so the trace shows what that run counted.
+        Trace(video, SiteFor(video), detector, traceRange, trackerSettings, processing);
     }
 
     return 0;
@@ -382,11 +403,11 @@ using (detector)
     {
         (string[] tags, _) = ReadMetadata(video);
         SiteOptions videoSite = SiteFor(video);
-        (EvaluationResult result, string load, _, _, List<(TimeSpan Offset, UncountedTrack Track)> uncounted) = await EvaluateAsync(
+        (EvaluationResult result, string load, List<DetectedPassage> counted, _, List<(TimeSpan Offset, UncountedTrack Track)> uncounted) = await EvaluateAsync(
             video, videoSite, detector, GroundTruthFile.Read(GroundTruthFile.PathFor(video)), tolerance, trackerSettings, processing);
         results.Add((Path.GetFileName(video), tags, result));
         Console.WriteLine($"{Path.GetFileName(video),-28} {string.Join(',', tags),-24} {Format(result)}");
-        PrintDetails(result, uncounted);
+        PrintDetails(result, uncounted, counted);
         Console.WriteLine($"  load: {load}");
     }
 }
@@ -414,6 +435,16 @@ foreach (ClassScore s in total.ClassScores())
 if (total.ToleratedSmallVans > 0)
 {
     Console.WriteLine($"  of the vans: {total.ToleratedSmallVans} small vans counted as car, taken as right (ADR-0055)");
+}
+
+// Trailers (stage 1, item 1.16; ADR-0064): only videos whose hand count marks trailers.
+if (total.Trailers is { Videos: > 0 } trailerScore)
+{
+    Console.WriteLine();
+    Console.WriteLine(
+        $"Trailers ({trailerScore.Videos} videos with trailer marks): {trailerScore.Combinations} combinations counted, "
+        + $"{trailerScore.RightCount} with the right number of trailers, {trailerScore.NotSeen} without their trailer, "
+        + $"{trailerScore.Extra} vehicles without a trailer counted with one");
 }
 
 foreach ((string label, EvaluationResult r) in new[] { "day", "dusk", "night" }
@@ -471,6 +502,19 @@ SiteOptions SiteFor(string video)
     if (options.TryGetValue("standing-reset", out string? standing))
     {
         recordedSite.StandingResetSeconds = float.Parse(standing, CultureInfo.InvariantCulture);
+    }
+
+    if (options.TryGetValue("late-start", out string? lateStart))
+    {
+        // Fraction of the image width beyond the line within which a track driving away from it is counted
+        // (ADR-0065), e.g. 0.08; 0: off.
+        recordedSite.LateStartFraction = float.Parse(lateStart, CultureInfo.InvariantCulture);
+    }
+
+    if (options.TryGetValue("duplicate-seconds", out string? duplicateSeconds))
+    {
+        // Two motor-vehicle passages in one direction within this time are one vehicle (ADR-0066), e.g. 0.9; 0: off.
+        recordedSite.DuplicateSeconds = float.Parse(duplicateSeconds, CultureInfo.InvariantCulture);
     }
 
     if (options.TryGetValue("weigh-votes", out string? weigh))
@@ -557,10 +601,12 @@ static async Task<(EvaluationResult Result, string Load, List<DetectedPassage> D
     string video, SiteOptions site, IObjectDetector detector, List<GroundTruthEntry> truth, TimeSpan tolerance,
     TrackerSettings trackerSettings, ProcessingOptions processing)
 {
-    using var pipeline = new CountingPipeline(detector, new ByteTracker(trackerSettings), site, processing);
+    var tracker = new ByteTracker(trackerSettings);
+    using var pipeline = new CountingPipeline(detector, tracker, site, processing);
     List<DetectedPassage> detected = [];
     List<(TimeSpan Offset, UncountedTrack Track)> uncounted = [];
     List<float> speeds = [];
+    int lateStarts = 0;
     // Mean detector confidence per track, as the sample collection judges "unsure" tracks (ADR-0026).
     Dictionary<int, (double Sum, int Frames)> trackConfidence = [];
     List<float> countedConfidence = [];
@@ -598,14 +644,17 @@ static async Task<(EvaluationResult Result, string Load, List<DetectedPassage> D
                 countedConfidence.AddRange(result.Passages
                     .Where(p => trackConfidence.ContainsKey(p.TrackId))
                     .Select(p => (float)(trackConfidence[p.TrackId].Sum / trackConfidence[p.TrackId].Frames)));
-                detected.AddRange(result.Passages.Select(p => new DetectedPassage(p.PassedAt - first.Value, p.Direction, p.Class, p.SpeedKmh)));
+                detected.AddRange(result.Passages.Select(p => new DetectedPassage(p.PassedAt - first.Value, p.Direction, p.Class, p.SpeedKmh, p.TrailerCount, p.Track?.MeanSpeedKmh)));
+                lateStarts += result.Passages.Count(p => p.Track?.LateStart == true);
                 uncounted.AddRange((result.Uncounted ?? []).Where(u => u.Approached).Select(u => (u.LastSeen - first.Value, u)));
                 speeds.AddRange(result.Passages.Where(p => p.Class == VehicleClass.Car && p.SpeedKmh is not null).Select(p => p.SpeedKmh!.Value));
             }
         }
     }
 
-    detected.AddRange(pipeline.Flush().Select(p => new DetectedPassage(p.PassedAt - first!.Value, p.Direction, p.Class, p.SpeedKmh)));
+    IReadOnlyList<VehiclePassageEvent> flushed = pipeline.Flush();
+    lateStarts += flushed.Count(p => p.Track?.LateStart == true);
+    detected.AddRange(flushed.Select(p => new DetectedPassage(p.PassedAt - first!.Value, p.Direction, p.Class, p.SpeedKmh, p.TrailerCount, p.Track?.MeanSpeedKmh)));
     var line = site.Line(size);
     Func<ImageMotion, TravelDirection> toDirection = m => DirectionMapping.ToDirection(line, m);
     EvaluationResult evaluation = CountEvaluator.Evaluate(truth, toDirection, detected, tolerance);
@@ -616,7 +665,7 @@ static async Task<(EvaluationResult Result, string Load, List<DetectedPassage> D
     string load = string.Create(CultureInfo.InvariantCulture,
         $"{processed}/{frames} frames processed ({processed / videoSeconds:0.0} fps), detector on {runs} ({(processed == 0 ? 0 : 100.0 * runs / processed):0} %), "
         + $"{(runs == 0 ? 0 : detectMilliseconds / runs):0.0} ms per run, {detectMilliseconds / videoSeconds:0} ms detector time per video second, "
-        + $"wall {wall.Elapsed.TotalSeconds:0} s, {skipped} skipped by motion gate");
+        + $"wall {wall.Elapsed.TotalSeconds:0} s, {skipped} skipped by motion gate{(tracker.StandingGateCount > 0 ? $", {tracker.StandingGateCount} detections kept off standing tracks" : "")}{(tracker.ReversalCount > 0 ? $", {tracker.ReversalCount} tracks split at a reversal" : "")}{(lateStarts > 0 ? $", {lateStarts} counted from a start beyond the line" : "")}");
     if (speeds.Count > 0)
     {
         load += string.Create(CultureInfo.InvariantCulture,
@@ -715,10 +764,15 @@ static float Percentile(List<float> values, double p)
     return sorted[(int)Math.Clamp(Math.Round(p * (sorted.Count - 1)), 0, sorted.Count - 1)];
 }
 
-// Tracks that ended uncounted shortly before or after a missed passage tell why it was missed.
-static void PrintDetails(EvaluationResult result, List<(TimeSpan Offset, UncountedTrack Track)>? uncounted = null)
+// Tracks that ended uncounted shortly before or after a missed passage tell why it was missed; the counted passage
+// closest to an extra one tells whether a vehicle was counted twice.
+static void PrintDetails(
+    EvaluationResult result, List<(TimeSpan Offset, UncountedTrack Track)>? uncounted = null, List<DetectedPassage>? counted = null)
 {
     static string Time(TimeSpan t) => $"{(int)t.TotalMinutes:00}:{t.Seconds:00}.{t.Milliseconds / 100}";
+    static string Speed(DetectedPassage p) => (p.SpeedKmh ?? p.MeanSpeedKmh) is float speed
+        ? string.Create(CultureInfo.InvariantCulture, $" {speed:0.0} km/h")
+        : "";
 
     if (result.MissedEntries.Count > 0)
     {
@@ -737,7 +791,33 @@ static void PrintDetails(EvaluationResult result, List<(TimeSpan Offset, Uncount
 
     foreach (DetectedPassage p in result.SpuriousPassages)
     {
-        Console.WriteLine($"    extra  {Time(p.Offset)} {p.Direction} {p.Class}");
+        DetectedPassage? nearest = counted?.Where(c => !ReferenceEquals(c, p)).MinBy(c => (c.Offset - p.Offset).Duration());
+        string near = nearest is not null && (nearest.Offset - p.Offset).Duration() <= TimeSpan.FromSeconds(3)
+            ? string.Create(CultureInfo.InvariantCulture, $" ({(nearest.Offset - p.Offset).TotalSeconds:+0.0;-0.0} s: {nearest.Direction} {nearest.Class})")
+            : "";
+        Console.WriteLine($"    extra  {Time(p.Offset)} {p.Direction} {p.Class}{Speed(p)}{near}");
+    }
+
+    // Matched two-wheelers at walking or jogging pace: how slowly real ones ride, as a measure for the rules that
+    // take a slow two-wheeler for a pedestrian (ADR-0048, ADR-0050).
+    foreach (DetectedPassage p in (counted ?? []).Where(c => c.Class is VehicleClass.Bicycle or VehicleClass.EScooter or VehicleClass.Motorcycle
+        && (c.SpeedKmh ?? c.MeanSpeedKmh) is float speed && speed < 12 && !result.SpuriousPassages.Any(s => ReferenceEquals(s, c))))
+    {
+        Console.WriteLine($"    slow   {Time(p.Offset)} {p.Direction} {p.Class}{Speed(p)}");
+    }
+
+    // Matched passages that follow each other closely in one direction: how close real vehicles get, as a measure
+    // for the rules that take two passages for one vehicle.
+    List<DetectedPassage> matched = [.. (counted ?? []).Where(c => !result.SpuriousPassages.Any(s => ReferenceEquals(s, c))).OrderBy(c => c.Offset)];
+    for (int i = 1; i < matched.Count; i++)
+    {
+        DetectedPassage previous = matched.Take(i).LastOrDefault(m => m.Direction == matched[i].Direction) ?? matched[i];
+        double gap = (matched[i].Offset - previous.Offset).TotalSeconds;
+        if (!ReferenceEquals(previous, matched[i]) && gap <= 1.0)
+        {
+            Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"    close  {Time(previous.Offset)} {previous.Direction} {previous.Class}, {gap:0.00} s later {matched[i].Class}"));
+        }
     }
 
     if (result.ClassConfusion.Count > 0)
@@ -747,9 +827,15 @@ static void PrintDetails(EvaluationResult result, List<(TimeSpan Offset, Uncount
     }
 }
 
-static string Format(EvaluationResult r) => string.Create(
-    CultureInfo.InvariantCulture,
-    $"truth {r.TruthCount,4}  counted {r.DetectedCount,4}  ok {r.Matched,4}  missed {r.Missed,3}  extra {r.Spurious,3}  wrong dir {r.DirectionErrors,3}  accuracy {r.Accuracy:P1}");
+static string Format(EvaluationResult r)
+{
+    string counts = string.Create(
+        CultureInfo.InvariantCulture,
+        $"truth {r.TruthCount,4}  counted {r.DetectedCount,4}  ok {r.Matched,4}  missed {r.Missed,3}  extra {r.Spurious,3}  wrong dir {r.DirectionErrors,3}  accuracy {r.Accuracy:P1}");
+    return r.Trailers.Videos > 0
+        ? counts + string.Create(CultureInfo.InvariantCulture, $"  trailers {r.Trailers.RightCount}/{r.Trailers.Combinations} right, {r.Trailers.Extra} extra")
+        : counts;
+}
 
 static (string[] Tags, (float Top, float Bottom)? Band) ReadMetadata(string video)
 {

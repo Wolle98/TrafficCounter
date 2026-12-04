@@ -19,9 +19,9 @@ public class TrackingAndCountingScenarioTests
         new(new BoundingBox(centerX - (width / 2), bottom - height, width, height), VehicleClass.Car, confidence);
 
     /// <summary>Runs the scene (detections per frame at 25 fps) and returns all passages, including a final flush.</summary>
-    private static List<VehiclePassageEvent> Count(Func<int, IEnumerable<Detection>> scene, int frames)
+    private static List<VehiclePassageEvent> Count(Func<int, IEnumerable<Detection>> scene, int frames, TrackerSettings? settings = null)
     {
-        var tracker = new ByteTracker();
+        var tracker = new ByteTracker(settings ?? new TrackerSettings());
         var counter = new CountingEngine(new CountingSettings(Line));
         List<VehiclePassageEvent> passages = [];
         for (int i = 0; i < frames; i++)
@@ -82,18 +82,22 @@ public class TrackingAndCountingScenarioTests
         Assert.Equal(1, passages.Count(p => p.Direction == TravelDirection.B));
     }
 
-    [Fact]
-    public void Vehicle_reversing_back_before_crossing_completely_is_not_counted()
+    [Theory]
+    [InlineData(0.75, 1)]
+    [InlineData(0, 0)]
+    public void Vehicle_backing_out_again_is_counted_at_every_crossing(double reversalSplitRatio, int expectedPerDirection)
     {
-        // Enters on the wrong lane, gets about 2 m (220 px) past the line, meets oncoming traffic,
-        // backs up and leaves where it came from.
+        // Enters on the wrong lane, gets about 2 m (220 px) past the line, meets oncoming traffic, backs up and
+        // leaves where it came from. The line counts crossings: in and out again are two (ADR-0065). Without the
+        // reversal split the one track ends on the side it came from and nothing is counted (ADR-0009).
         List<VehiclePassageEvent> passages = Count(i =>
         {
             float x = i < 40 ? 400 + (20 * i) : 1200 - (20 * (i - 40));
             return x < -100 ? [] : [Vehicle(x, FarLane)];
-        }, frames: 120);
+        }, frames: 120, new TrackerSettings { ReversalSplitRatio = reversalSplitRatio });
 
-        Assert.Empty(passages);
+        Assert.Equal(expectedPerDirection, passages.Count(p => p.Direction == TravelDirection.A));
+        Assert.Equal(expectedPerDirection, passages.Count(p => p.Direction == TravelDirection.B));
     }
 
     /// <summary>A box of the given size whose left edge is at <paramref name="left"/>.</summary>

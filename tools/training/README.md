@@ -32,7 +32,7 @@ Labelling everything the service collects mostly produces cars the model already
 
 1. **Select:** `.venv-labelstudio\Scripts\python select_for_labelling.py --machine <counting machine> --from 2026-10-23T09:10 --limit 50` pairs the passages of the counting camera with the reference camera (UGREEN) by time and direction and picks the samples where they disagree (only one counted it, different class), of weak classes, or where the counting model was unsure. Agreeing ordinary cars and images labelled before are left out. Writes `datasets/review/review-<time>.json`, including the passages only the reference counted (they have no sample; cut them from recordings if one covers the time).
 2. **Review:** `.venv\Scripts\python review_samples.py <that file>` shows each line image with the proposed boxes and why it was picked. Mostly Enter; keys for class (1–9), next box (Tab), delete, enlarge or shrink a box side (arrows, i j k l), skip, back; the mouse only for missing boxes or moving an edge. Labels go to `datasets/review/labels.json`.
-3. **Train:** `train_model.py` reads these labels next to the Label Studio annotations; for the same image the review label wins.
+3. **Train:** `train_model.py` reads these labels next to the Label Studio annotations; for the same image the review label wins. Options for night experiments: `--train-recordings <name,...>` takes hand-counted recordings out of the test set (their samples are trained on, the regression on them is no independent test any more), `--lighting Night,Dusk` trains on the images of that lighting only, `--repeat Night=3,Dusk=3` puts the training images of a lighting into the dataset several times.
 
 ## Offline tests with TensorRT (NVIDIA)
 

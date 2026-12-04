@@ -37,6 +37,10 @@ public sealed record VehiclePassageEvent(
 /// unknown (ADR-0063).
 /// </param>
 /// <param name="SpeedDiscarded">True if the speed was discarded because that rate was not normal (stalled stream).</param>
+/// <param name="LateStart">
+/// True if the track was first seen beyond the line and counted because it drove away from it from the start; the
+/// crossing time is extrapolated (ADR-0065).
+/// </param>
 public sealed record TrackObservation(
     int SpeedSamples, double SpeedSeconds, double TrackSeconds, float FirstDistance, float LastDistance, float? MeanSpeedKmh = null,
-    float? CaptureRateRatio = null, bool SpeedDiscarded = false);
+    float? CaptureRateRatio = null, bool SpeedDiscarded = false, bool LateStart = false);

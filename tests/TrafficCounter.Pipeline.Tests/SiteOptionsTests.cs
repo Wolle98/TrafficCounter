@@ -47,7 +47,7 @@ public class SiteOptionsTests
     [InlineData(VehicleClass.Motorcycle, 5f, 0.05f, true)]   // the same on the far sidewalk
     [InlineData(VehicleClass.Motorcycle, 25f, 0.92f, false)] // too fast for a pram
     [InlineData(VehicleClass.Motorcycle, 5f, 0.40f, false)]  // on the road
-    [InlineData(VehicleClass.Bicycle, 5f, 0.92f, false)]     // cyclists on the sidewalk count (ADR-0020)
+    [InlineData(VehicleClass.Bicycle, 7f, 0.92f, false)]     // cyclists on the sidewalk count (ADR-0020)
     [InlineData(VehicleClass.Motorcycle, null, 0.92f, false)] // no speed: no decision
     [InlineData(VehicleClass.EScooter, 4.5f, 0.05f, true)]    // pedestrian on the far sidewalk taken for an e-scooter
     [InlineData(VehicleClass.EScooter, 9f, 0.92f, false)]     // slow, but faster than walking
@@ -69,6 +69,12 @@ public class SiteOptionsTests
             .IsPseudoVehicle(VehicleClass.Motorcycle, 5, 0.92f));
         Assert.True(new SiteOptions().IsPseudoVehicle(VehicleClass.EScooter, 5, 0.40f));
         Assert.False(new SiteOptions { SlowEScooterMaxKmh = null }.IsPseudoVehicle(VehicleClass.EScooter, 5, 0.40f));
+
+        // A "bicycle" at walking pace is a pedestrian with a pram or a walker; a slow cyclist rides at 6 km/h (ADR-0068).
+        Assert.True(new SiteOptions().IsPseudoVehicle(VehicleClass.Bicycle, 5, 0.40f));
+        Assert.False(new SiteOptions().IsPseudoVehicle(VehicleClass.Bicycle, 6, 0.40f));
+        Assert.False(new SiteOptions().IsPseudoVehicle(VehicleClass.Bicycle, null, 0.40f));
+        Assert.False(new SiteOptions { SlowBicycleMaxKmh = null }.IsPseudoVehicle(VehicleClass.Bicycle, 5, 0.40f));
     }
 
     [Fact]

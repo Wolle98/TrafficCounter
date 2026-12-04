@@ -125,6 +125,54 @@ public sealed class EvaluationTests : IDisposable
     }
 
     [Fact]
+    public void Trailers_are_kept_in_the_file_and_old_files_have_none()
+    {
+        string path = Path.Combine(_directory, "trailers.gt.csv");
+        GroundTruthFile.Write(path, [new(S(10), ImageMotion.LeftToRight, VehicleClass.Car, Trailers: 2), new(S(20), ImageMotion.LeftToRight, VehicleClass.Car)]);
+
+        Assert.Equal([2, 0], GroundTruthFile.Read(path).Select(e => e.Trailers));
+
+        File.WriteAllLines(path, ["offset_s;motion;class;note;speed_kmh", "1.0;LeftToRight;Car;;"]);
+        Assert.Equal(0, Assert.Single(GroundTruthFile.Read(path)).Trailers);
+    }
+
+    [Fact]
+    public void Trailer_counts_are_compared_on_the_matched_passages()
+    {
+        GroundTruthEntry[] truth =
+        [
+            new(S(10), ImageMotion.LeftToRight, VehicleClass.Car, Trailers: 1),
+            new(S(20), ImageMotion.LeftToRight, VehicleClass.Truck, Trailers: 2),
+            new(S(30), ImageMotion.LeftToRight, VehicleClass.Car, Trailers: 1),
+            new(S(40), ImageMotion.LeftToRight, VehicleClass.Car),
+            new(S(50), ImageMotion.LeftToRight, VehicleClass.Car, Trailers: 1), // missed as a whole: no trailer verdict
+        ];
+        DetectedPassage[] detected =
+        [
+            new(S(10.2), TravelDirection.B, VehicleClass.Car, Trailers: 1),
+            new(S(20.2), TravelDirection.B, VehicleClass.Truck, Trailers: 1),
+            new(S(30.2), TravelDirection.B, VehicleClass.Car),
+            new(S(40.2), TravelDirection.B, VehicleClass.Car, Trailers: 1),
+        ];
+
+        TrailerScore score = CountEvaluator.Evaluate(truth, Map, detected, Tolerance).Trailers;
+
+        Assert.Equal(new TrailerScore(Videos: 1, Combinations: 3, RightCount: 1, NotSeen: 1, Extra: 1), score);
+    }
+
+    [Fact]
+    public void A_video_without_trailer_marks_is_left_out_of_the_trailer_check()
+    {
+        GroundTruthEntry[] truth = [new(S(10), ImageMotion.LeftToRight, VehicleClass.Car)];
+        DetectedPassage[] detected = [new(S(10.2), TravelDirection.B, VehicleClass.Car, Trailers: 1)];
+
+        EvaluationResult result = CountEvaluator.Evaluate(truth, Map, detected, Tolerance);
+
+        Assert.Equal(TrailerScore.None, result.Trailers);
+        Assert.Equal(TrailerScore.None, EvaluationResult.Combine([result, result]).Trailers);
+    }
+
+    [Fact]
     public void A_small_van_counted_as_car_is_right_and_the_file_keeps_the_mark()
     {
         string path = Path.Combine(_directory, "small.gt.csv");

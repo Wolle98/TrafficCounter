@@ -4,6 +4,26 @@ All programs share one version (ADR-0038). Format based on [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.18.0] – 2026-11-13
+
+### Added
+
+- Rules for vehicles lost to their track (ADR-0065). Reversal split (`Tracker:ReversalSplitRatio`): a track that turns around continues under a new id, so a vehicle whose track was taken over by an oncoming one is counted, and a vehicle that really turns is counted at every crossing. Late start (`Site:LateStartFraction`): a track first seen just beyond the line and driving away from it is counted with the crossing time extrapolated; logged per passage. Standing gate (`Tracker:StandingGateAfter`): a standing track only takes detections on its last box, so a vehicle driving past cannot take it along. The first two are on by default: in a hand-counted rainy night hour they raise the accuracy from 91.9 % to 96.2 %, over all 49 reference videos they recover 25 of 76 missed vehicles (97.0 % to 97.6 %), six of them by day. With the changes below the reference videos are at 98.0 %.
+- A second motor-vehicle passage within 0.9 s of another one in the same direction is the same vehicle, wherever the two cross the line (`Site:DuplicateSeconds`, ADR-0066): a part of a van, the light ahead of a car or a track that jumped from a standing vehicle no longer counts twice. Removes a quarter of the extra passages in the reference videos without losing a vehicle; the rainy night hour is at 97.4 %.
+- Regression: `--split-reversal`, `--late-start`, `--standing-gate`, `--standing-min-iou`, `--duplicate-seconds`; each extra passage is listed with its speed and the counted passage closest to it, matched passages following each other within a second in one direction are listed (`close`), and matched two-wheelers slower than 12 km/h (`slow`). `--trace` uses the same site settings as the counting run.
+- Annotator: `a` adds a trailer to the selected entry, `A` removes one; the ground truth file has a new column `trailers` (ADR-0064). The regression compares the trailers of the matched passages with the counted `TrailerCount` in videos with trailer marks.
+
+### Changed
+
+- Bicycles slower than 5.5 km/h are not counted (`Site:SlowBicycleMaxKmh`, ADR-0068): the detector takes pedestrians with a pram or a walker for a bicycle now and then. A pushed bicycle is no longer counted either; about 0.8 % of the bicycles counted so far were that slow.
+- The standing gate is on by default (`Tracker:StandingGateAfter` 2 s, ADR-0069). With it and the bicycle rule the reference videos are at 98.2 % (3,686 right, 44 missed, 21 extra of 3,734 vehicles); against the hand counts corrected afterwards 98.6 %.
+
+### Fixed
+
+- Motion gate: a vehicle creeping along (a tipper at walking pace, a slow cyclist) changed too little from one frame to the next, so the detector paused and the vehicle was not counted. The gate now also compares with a frame about a second old (`Processing:MotionGate:ReferenceSeconds`, ADR-0067). The detector runs on about 4 percentage points more frames, more where people or machines move slowly all the time.
+- A vehicle that stands after crossing the line no longer collects class votes while it stands: a tipper unloading beyond the line turned into a trailer by its votes and was never counted (ADR-0067).
+- The duplicate check forgot counted passages as soon as a later passage was emitted; a track that stopped just beyond the line, emitted only when it ended, was then counted although it duplicated one (ADR-0066).
+
 ## [0.17.0] – 2026-11-10
 
 ### Added

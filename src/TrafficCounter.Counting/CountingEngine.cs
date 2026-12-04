@@ -75,6 +75,14 @@ public sealed class CountingEngine(CountingSettings settings)
 
         UpdateCouplings(result.Active, result.Timestamp);
 
+        if (settings.LateStartPixels > 0)
+        {
+            foreach (TrackedObject obj in result.Active)
+            {
+                ConsiderLateStart(_tracks[obj.TrackId], obj, result);
+            }
+        }
+
         foreach (TrackedObject obj in result.Active)
         {
             TrackState state = _tracks[obj.TrackId];
@@ -135,15 +143,39 @@ public sealed class CountingEngine(CountingSettings settings)
         : state.EndedOnFarSide ? UncountedReason.EndedAtLine
         : UncountedReason.TurnedBack;
 
-    /// <summary>Adds a passage unless it is a second track of a vehicle already counted (see <see cref="CountingSettings.DuplicateSeconds"/>).</summary>
+    /// <summary>
+    /// Adds a passage unless it is a second track of a vehicle already counted (see
+    /// <see cref="CountingSettings.DuplicateSeconds"/>, <see cref="CountingSettings.DuplicateAnyPositionSeconds"/> and
+    /// <see cref="CountingSettings.LateStartDuplicateSeconds"/>).
+    /// </summary>
     /// <returns>False if it was dropped as a duplicate.</returns>
     private bool Add(List<VehiclePassageEvent> passages, VehiclePassageEvent passage)
     {
-        _recent.RemoveAll(r => (passage.PassedAt - r.PassedAt).Duration().TotalSeconds > 10);
+        // Passages are not emitted in the order of their crossings: a track that stops just beyond the line is
+        // emitted when it ends, long after the vehicles that crossed after it. Keep what a crossing still waiting
+        // to be emitted may have to be compared with.
+        DateTimeOffset oldest = passage.PassedAt;
+        foreach (TrackState state in _tracks.Values)
+        {
+            if (!state.Emitted && state.Crossing is { } crossing && crossing.At < oldest)
+            {
+                oldest = crossing.At;
+            }
+        }
+
+        _recent.RemoveAll(r => (oldest - r.PassedAt).TotalSeconds > 10);
         bool duplicate = !IsTwoWheeler(passage.Class) && _recent.Any(r =>
             r.Direction == passage.Direction && !IsTwoWheeler(r.Class)
-            && (passage.PassedAt - r.PassedAt).Duration().TotalSeconds <= settings.DuplicateSeconds
-            && MathF.Abs(passage.LinePosition - r.LinePosition) <= settings.DuplicateLineTolerance);
+            && ((passage.PassedAt - r.PassedAt).Duration().TotalSeconds <= settings.DuplicateAnyPositionSeconds
+                || ((passage.PassedAt - r.PassedAt).Duration().TotalSeconds <= settings.DuplicateSeconds
+                    && MathF.Abs(passage.LinePosition - r.LinePosition) <= settings.DuplicateLineTolerance)));
+        // A late start says little about where exactly the vehicle crossed: its track may sit on a part of a vehicle
+        // whose own track crosses too (the front of a bus, a headlight cone ahead of a car), or continue a track
+        // that broke off behind the line. Any passage in the same direction at about the same time is that vehicle.
+        duplicate |= _recent.Any(r =>
+            r.Direction == passage.Direction
+            && (r.Track?.LateStart == true || passage.Track?.LateStart == true)
+            && (passage.PassedAt - r.PassedAt).Duration().TotalSeconds <= settings.LateStartDuplicateSeconds);
         if (duplicate)
         {
             return false;
@@ -197,9 +229,17 @@ public sealed class CountingEngine(CountingSettings settings)
         {
             state.FirstTimestamp = timestamp;
             state.FirstDistance = distance;
+            state.LateStartDecided = true; // it stood there: it did not come across the line unseen
         }
 
-        state.Vote(obj.Class, obj.Confidence, obj.Box.Width);
+        // A standing vehicle shows the same view frame after frame, often half hidden or cut off; its votes would
+        // outweigh those of the drive past the line (a tipper unloading beyond the line turned into a trailer).
+        if (settings.StandingSeconds <= 0
+            || !state.Rests(point, settings.StandingRadiusRatio * obj.Box.Height, timestamp, settings.StandingSeconds))
+        {
+            state.Vote(obj.Class, obj.Confidence, obj.Box.Width);
+        }
+
         state.UpdateVelocity(point.X, timestamp);
         if (settings.Speed is { } speed && MathF.Abs(distance) <= MathF.Max(speed.ZonePixels, speed.MaxZonePixels))
         {
@@ -232,6 +272,43 @@ public sealed class CountingEngine(CountingSettings settings)
         }
 
         state.EstablishedSide = side;
+    }
+
+    /// <summary>
+    /// Counts a track that was first seen just beyond the line and has driven away from it ever since: the vehicle
+    /// crossed before it was detected (ADR-0065). Decided once, <see cref="CountingSettings.LateStartSeconds"/> after
+    /// the first frame. Whether another track already covers the vehicle shows when the passages are emitted
+    /// (<see cref="Add"/>).
+    /// </summary>
+    private void ConsiderLateStart(TrackState state, TrackedObject obj, TrackingResult result)
+    {
+        if (state.LateStartDecided || state.Crossing is not null || state.LastDistance is not float last)
+        {
+            return;
+        }
+
+        double elapsed = (result.Timestamp - state.FirstTimestamp).TotalSeconds;
+        if (state.Frames < settings.MinTrackFrames || elapsed < settings.LateStartSeconds)
+        {
+            return;
+        }
+
+        state.LateStartDecided = true;
+        int side = MathF.Sign(last);
+        float start = state.FirstDistance * side; // beyond the line at the first frame, towards the side it is on now
+        float speed = (last - state.FirstDistance) * side / (float)elapsed;
+        float position = settings.Line.Project(obj.Box.BottomCenter);
+        if (side == 0 || MathF.Abs(last) < settings.HysteresisPixels
+            || start < -settings.HysteresisPixels || start > settings.LateStartPixels
+            || speed < settings.LateStartMinSpeedRatio * obj.Box.Height
+            || position < -settings.SegmentMargin || position > 1 + settings.SegmentMargin)
+        {
+            return;
+        }
+
+        state.Crossing = new Crossing(side, state.FirstTimestamp - TimeSpan.FromSeconds(MathF.Max(0, start) / speed), position);
+        state.EstablishedSide = side;
+        state.LateStart = true;
     }
 
     /// <summary>Looks for the vehicle each track directly follows and confirms rigid couplings.</summary>
@@ -342,6 +419,10 @@ public sealed class CountingEngine(CountingSettings settings)
         private float _maxGap;
         private Point2? _anchor;
         private DateTimeOffset _anchorAt;
+        private Point2? _restingAt;
+        private DateTimeOffset _restingSince;
+        private bool _rests;
+        private int _votesAtRest;
 
         public int TrackId => trackId;
 
@@ -362,6 +443,12 @@ public sealed class CountingEngine(CountingSettings settings)
         public int? EstablishedSide { get; set; }
 
         public Crossing? Crossing { get; set; }
+
+        /// <summary>True once it is decided whether the track counts as a late start (ADR-0065).</summary>
+        public bool LateStartDecided { get; set; }
+
+        /// <summary>True if the crossing was not seen but concluded from a start beyond the line.</summary>
+        public bool LateStart { get; set; }
 
         /// <summary>Smoothed horizontal speed of the bottom-center point in pixels per second.</summary>
         public float VelocityX { get; private set; }
@@ -455,6 +542,42 @@ public sealed class CountingEngine(CountingSettings settings)
             }
 
             return stood;
+        }
+
+        /// <summary>
+        /// True once the point has stayed within <paramref name="radius"/> of where it came to rest for
+        /// <paramref name="seconds"/>. The votes gathered since it came to rest are dropped then, unless they are
+        /// all the track has.
+        /// </summary>
+        public bool Rests(Point2 point, float radius, DateTimeOffset timestamp, float seconds)
+        {
+            if (_restingAt is Point2 resting)
+            {
+                float dx = point.X - resting.X;
+                float dy = point.Y - resting.Y;
+                if ((dx * dx) + (dy * dy) <= radius * radius)
+                {
+                    if (!_rests && (timestamp - _restingSince).TotalSeconds >= seconds)
+                    {
+                        _rests = true;
+                        int keep = Math.Min(_votesAtRest, _frameVotes.Count);
+                        if (keep > 0)
+                        {
+                            _frameVotes.RemoveRange(keep, _frameVotes.Count - keep);
+                            _votes.Clear();
+                            foreach ((VehicleClass vehicleClass, float confidence, _) in _frameVotes)
+                            {
+                                _votes[vehicleClass] = _votes.GetValueOrDefault(vehicleClass) + confidence;
+                            }
+                        }
+                    }
+
+                    return _rests;
+                }
+            }
+
+            (_restingAt, _restingSince, _rests, _votesAtRest) = (point, timestamp, false, _frameVotes.Count);
+            return false;
         }
 
         public void AddSpeedSample(DateTimeOffset timestamp, BoundingBox box, float linePosition, float distance, long? capture) =>
@@ -553,7 +676,8 @@ public sealed class CountingEngine(CountingSettings settings)
                 LastDistance ?? 0,
                 meanKmh,
                 captureRatio,
-                discarded);
+                discarded,
+                LateStart);
             return new VehiclePassageEvent(
                 crossing.At, crossing.Direction, winner, share, kmh, trackId, Frames, crossing.LinePosition, trailers, observation);
         }
